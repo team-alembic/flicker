@@ -156,11 +156,53 @@ defmodule Flicker.Components.Select do
       # exactly as in `Flicker.search` — the buffer keeps only the free text and
       # any in-progress token, so `Flicker.CursorContext` still sees a live one.
       |> assign_new(:committed, fn -> [] end)
+      |> assign_new(:facet_value_labels, fn -> %{} end)
+      |> adopt_default_facets()
       |> assign(:connected?, Phoenix.LiveView.connected?(socket))
       |> resolve_selected()
       |> research_on_scope_change(prev_actor, prev_tenant)
 
     {:ok, socket}
+  end
+
+  # Edge-detected like the palette's `open`: a host re-render with the same
+  # list never clobbers pills the user has since removed, but a new list (the
+  # host navigated to another org) replaces them.
+  defp adopt_default_facets(socket) do
+    defaults = socket.assigns[:default_facets] || []
+
+    if Map.get(socket.assigns, :adopted_default_facets) == defaults do
+      socket
+    else
+      {committed, labels} = normalise_default_facets(defaults, socket.assigns.facets)
+
+      socket
+      |> assign(:adopted_default_facets, defaults)
+      |> assign(:committed, committed)
+      |> update(:facet_value_labels, &Map.merge(&1, labels))
+    end
+  end
+
+  defp normalise_default_facets(defaults, facets) do
+    keys = MapSet.new(facets, & &1.key)
+
+    defaults
+    |> Enum.map(fn
+      {key, value} -> {key, value, nil}
+      {key, value, label} -> {key, value, label}
+    end)
+    |> Enum.map(fn {key, value, label} ->
+      if !MapSet.member?(keys, key) do
+        raise ArgumentError,
+              "default_facets names #{inspect(key)}, which is not one of this search's facets"
+      end
+
+      {{key, :eq, value}, label && {{key, value}, label}}
+    end)
+    |> Enum.unzip()
+    |> then(fn {committed, labels} ->
+      {committed, labels |> Enum.reject(&is_nil/1) |> Map.new()}
+    end)
   end
 
   # The host swapping `actor` (or `tenant`) mid-search — e.g. the
@@ -311,6 +353,21 @@ defmodule Flicker.Components.Select do
   end
 
   def handle_event("remove_last_chip", _params, socket), do: {:noreply, socket}
+
+  # Backspace in an empty input removes whatever sits just before the caret:
+  # the last selection chip, then the facet pills in front of the chips.
+  def handle_event("remove_last", _params, %{assigns: %{multiple: true, selected: [_ | _]}} = socket),
+    do: handle_event("remove_last_chip", %{}, socket)
+
+  def handle_event("remove_last", _params, %{assigns: %{query: "", committed: [_ | _] = committed}} = socket) do
+    {:noreply,
+     socket
+     |> assign(:committed, List.delete_at(committed, -1))
+     |> assign(:dispatch_trigger, :facet_commit)
+     |> apply_query("", socket.assigns.cursor)}
+  end
+
+  def handle_event("remove_last", _params, socket), do: {:noreply, socket}
 
   def handle_event("clear", _params, %{assigns: %{multiple: true}} = socket) do
     socket =
@@ -474,7 +531,9 @@ defmodule Flicker.Components.Select do
   defp suggestion?(%Result{meta: %{flicker_facet: true}}), do: true
   defp suggestion?(_result), do: false
 
-  defp select_result(%Result{meta: %{flicker_facet: true, insert: insert}}, _raw_value, socket) do
+  defp select_result(%Result{meta: %{flicker_facet: true, insert: insert} = meta}, _raw_value, socket) do
+    socket = remember_value_label(socket, meta)
+
     new_text =
       FacetSuggest.replace_current_token(socket.assigns.query, insert, socket.assigns.cursor)
 
@@ -526,6 +585,13 @@ defmodule Flicker.Components.Select do
 
     {:noreply, socket}
   end
+
+  # A related-record facet inserts the record's id; its pill should show the
+  # name the user picked, not the id.
+  defp remember_value_label(socket, %{facet_value: {key, value, label}}),
+    do: update(socket, :facet_value_labels, &Map.put(&1, {key, value}, label))
+
+  defp remember_value_label(socket, _meta), do: socket
 
   # Spec 008's navigate-on-select convention: `meta.href` is generic
   # `Flicker.Result` data, and `navigate_on_select` is a generic assign
@@ -753,7 +819,7 @@ defmodule Flicker.Components.Select do
     %{parsed | facets: socket.assigns.committed ++ parsed.facets}
   end
 
-  defp build_facet_pills(committed, facets) do
+  defp build_facet_pills(committed, facets, labels) do
     committed
     |> Enum.with_index()
     |> Enum.map(fn {{key, op, value}, index} ->
@@ -762,7 +828,7 @@ defmodule Flicker.Components.Select do
       %{
         index: index,
         field: facet_pill_field(facet, key),
-        value: facet_pill_value(facet, op, value),
+        value: Map.get(labels, {key, value}) || facet_pill_value(facet, op, value),
         color: facet_pill_color(facet, value)
       }
     end)
@@ -1363,7 +1429,10 @@ defmodule Flicker.Components.Select do
 
     assigns =
       assigns
-      |> assign(:facet_pills, build_facet_pills(assigns.committed, assigns.facets))
+      |> assign(
+        :facet_pills,
+        build_facet_pills(assigns.committed, assigns.facets, assigns.facet_value_labels)
+      )
       |> assign(:announcement, announcement(assigns))
 
     ~H"""
@@ -2160,12 +2229,11 @@ defmodule Flicker.Components.Select do
                 if (isOpen) this.pushEventTo(this.el, "close", {})
                 break
               case "Backspace":
-                // Multi-select only, and only when the input is empty —
-                // otherwise Backspace edits the typed text as normal (spec
-                // 002: "Backspace in an empty search input removes the last
-                // chip").
-                if (this.el.dataset.multiple === "true" && this.input()?.value === "") {
-                  this.pushEventTo(this.el, "remove_last_chip", {})
+                // Only when the input is empty, otherwise Backspace edits the
+                // typed text as normal: removes the last chip (spec 002), then
+                // the last facet pill.
+                if (this.input()?.value === "") {
+                  this.pushEventTo(this.el, "remove_last", {})
                 }
                 break
               default:

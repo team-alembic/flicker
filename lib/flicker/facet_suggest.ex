@@ -230,8 +230,18 @@ defmodule Flicker.FacetSuggest do
     @spec related_search(Facet.t(), String.t(), keyword()) ::
             {:ok, [suggestion()]} | {:error, term()}
     def related_search(%Facet{related: %{resource: resource} = related, key: key}, prefix, opts) do
-      provider =
-        {Flicker.Providers.AshResource, resource: resource, search: related.search, option_label: related.option_label}
+      provider_opts =
+        Enum.reject(
+          [
+            resource: resource,
+            search: related.search,
+            option_label: related.option_label,
+            read_action: related[:read_action]
+          ],
+          fn {_key, value} -> is_nil(value) end
+        )
+
+      provider = {Flicker.Providers.AshResource, provider_opts}
 
       with {:ok, results} <- Provider.run_search(provider, %Query{text: prefix}, opts) do
         {:ok, Enum.map(results, &related_suggestion(key, &1))}
@@ -245,7 +255,7 @@ defmodule Flicker.FacetSuggest do
         value: label,
         label: label,
         sublabel: nil,
-        meta: %{flicker_facet: true, insert: insert}
+        meta: %{flicker_facet: true, insert: insert, facet_value: {key, to_string(value), label}}
       }
     end
   end
