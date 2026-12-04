@@ -40,13 +40,14 @@ end
 
 | Option | Meaning |
 |---|---|
-| `group` | The heading the resource's results appear under. Defaults to the module's short name plus "s". |
+| `group` | The heading the resource's results appear under. Defaults to the module's short name, pluralised. |
+| `kind` | The prefix of the resource's result values. Defaults to the short name, underscored. Two resources in one provider must not share a kind. |
 | `order` | Group order; lower comes first. Defaults to 100. |
 | `icon` | Carried as `meta.icon` for your `:option` slot to render. |
 | `match` | Fields the typed text matches, case-insensitively, as a substring. |
 | `label`, `sublabel` | A field name, or a function of the record. |
 | `href` | A function of the record. The palette navigates there on select. |
-| `read_action` | The read action every search runs. Defaults to the primary read. |
+| `read_action` | The read action every search runs. Defaults to the primary read. Not set together with `search_action`. |
 | `load`, `sort`, `limit` | Loads for labels and hrefs, the order within the group, and the group's size. |
 
 `reference` parses the typed text as an exact reference to one record. It returns `nil` when the text is not one, or a filter naming the record. That record comes first in its group, with `meta.exact` set, and its group moves to the top of the palette.
@@ -68,7 +69,11 @@ defmodule MyAppWeb.GlobalSearch do
 end
 ```
 
-The provider finds resources through `:otp_app` (its `:ash_domains`), `:domains`, or an explicit `:resources` list, and keeps the ones that use `Flicker.Searchable`. `:group_limit` (default 5), `:max_concurrency`, and `:timeout` tune how it reads them.
+The provider finds resources through `:otp_app` (its `:ash_domains`), `:domains`, or an explicit `:resources` list, and keeps the ones that use `Flicker.Searchable`. `:group_limit` (default 5), `:max_concurrency`, and `:timeout` tune how it reads them. `:scope_value_limit` (default 10) caps the values one scope facet contributes. An unknown option raises at compile time.
+
+A resource whose read raises or times out is left out of the results and logged with its name. Invalid input, such as a malformed `org:` value, logs at debug level.
+
+A result's value is `"<kind>:<primary key>"`, or `"<kind>:<tenant>:<primary key>"` for a resource with attribute multitenancy. `fetch/2` reads a value back through the resource's primary read action, as that tenant.
 
 Render the palette with it as the `source`:
 
@@ -134,6 +139,8 @@ With attribute multitenancy, every read of a resource names a tenant, unless its
 
 The scope filter is applied to every read in every row. A tenant-less read with `org:a` in place never returns another organisation's rows.
 
+A typed scope value counts only when the actor can read it from the scope's `:resource`. A palette that passes `tenant` keeps every search inside that tenant: a typed `org:` value for another tenant matches nothing, and a tenant-less action is filtered to the pinned tenant. When several reads of one resource run, one per tenant or per argument value, their rows merge by the resource's `sort`, or alternate when it has none.
+
 ### A search action without a tenant
 
 To search every organisation the user can see when no `org:` pill is in place, give the resource a tenant-less read action and point `searchable` at it:
@@ -159,7 +166,7 @@ end
 
 `multitenancy :bypass_all` drops the tenant from the read, so the tenant no longer isolates organisations from each other. The policy does that now. Write the policy before you add the action, and test it (see below).
 
-The compiler warns about a searchable, attribute-multitenant resource that declares no `scope` on its multitenancy attribute. With a tenant-enforcing action, a global search would skip it unless the palette passes `tenant`. With a tenant-less one, an `org:` pill would leave it out instead of narrowing it. A resource with a tenant scope and only a tenant-enforcing action is searched only while `org:` is pinned. Choose that for a table too large to search across every organisation.
+`Flicker.Searchable.Verifiers.Config` rejects a block that names an action, field, argument, or scope path the resource lacks, or a resource with a composite primary key. `Flicker.Searchable.Verifiers.Tenancy` warns about a searchable, attribute-multitenant resource that declares no `scope` on its multitenancy attribute. With a tenant-enforcing action, a global search would skip it unless the palette passes `tenant`. With a tenant-less one, an `org:` pill would leave it out instead of narrowing it. A resource with a tenant scope and only a tenant-enforcing action is searched only while `org:` is pinned. Choose that for a table too large to search across every organisation.
 
 ### Two ways to leak another tenant's rows
 
@@ -196,7 +203,7 @@ Each part of the default search can be replaced on its own.
 
 ### One resource's match
 
-`search_action` names a read action that matches the text itself. It receives the text as its `:query` argument, and `nil` when there is none, so the same action serves an empty palette and exact-reference reads:
+`search_action` names a read action that matches the text itself. It receives the text as its `:query` argument, or the argument `query_argument` names, and `nil` when there is none, so the same action serves an empty palette and exact-reference reads:
 
 ```elixir
 actions do
@@ -217,14 +224,14 @@ The provider still applies the scope filters, the actor, and the tenant. When th
 
 ### One provider rule
 
-The module that `use`s `Flicker.Searchable.Provider` can override `resources/1`, `plan/2`, `run/2`, `rank/2`, and `to_result/3`, and call `super` for the default:
+The module that `use`s `Flicker.Searchable.Provider` can override `resources/1`, `plan/2`, `run/2`, `rank/3`, and `to_result/3`, and call `super` for the default:
 
 ```elixir
 defmodule MyAppWeb.GlobalSearch do
   use Flicker.Searchable.Provider, otp_app: :my_app, scopes: [...]
 
   @impl Flicker.Searchable.Provider
-  def rank(groups, query), do: groups |> super(query) |> MyAppWeb.SearchRank.by_score(query)
+  def rank(groups, query, opts), do: groups |> super(query, opts) |> MyAppWeb.SearchRank.by_score(query)
 end
 ```
 
@@ -232,7 +239,7 @@ end
 
 ### Presentation from the web layer
 
-`present:` sets a resource's `group`, `order`, `icon`, `label`, `sublabel`, or `href` from the provider, and wins over the resource's own block. Keep paths and icons out of domain modules this way:
+`present:` sets a resource's `group`, `order`, `icon`, `label`, `sublabel`, or `href` from the provider, and wins over the resource's own block. Any other key raises at compile time. Keep paths and icons out of domain modules this way:
 
 ```elixir
 use Flicker.Searchable.Provider,
@@ -244,7 +251,7 @@ An `{module, function, args}` href is called with the record first.
 
 ### The whole provider
 
-A host can write its own `Flicker.Provider` instead, as the [providers guide](providers.md) describes, and still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/2`.
+A host can write its own `Flicker.Provider` instead, as the [providers guide](providers.md) describes, and still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/3`.
 
 ## See also
 

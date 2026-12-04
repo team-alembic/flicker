@@ -76,7 +76,9 @@ Section options:
 | `label` | atom or `fn record -> String.t() end` | required | `Flicker.Result.label` |
 | `sublabel` | atom or `fn/1` | `nil` | `Flicker.Result.sublabel` |
 | `href` | `fn/1` or `{m, f, a}` | `nil` | `meta.href`, navigate-on-select |
-| `search_action` | atom | `nil` | A read action that matches the text itself, given as `:query` (L1) |
+| `search_action` | atom | `nil` | A read action that matches the text itself, given as `query_argument` (L1) |
+| `query_argument` | atom | `:query` | The `search_action` argument that receives the text |
+| `kind` | string | short name, underscored | The prefix of result values, unique within a provider |
 | `search` | module | `nil` | A `Flicker.Searchable.Search` whose `query/3` applies the match (L1) |
 | `read_action` | atom | primary read | The action every search read runs |
 | `load` | any | `[]` | Loads for labels and hrefs |
@@ -91,7 +93,7 @@ Entities:
 
 Spark lifts the anonymous functions into the resource module at compile time, as it does for Ash's own `fn` options. `href` as `{m, f, a}` (called as `apply(m, f, [record | a])`) is in this spec because a `fn` that calls `MyAppWeb.*` makes the domain module depend on the web module at compile time; see the objection in section 5.
 
-`Flicker.Result.value` is `"<kind>:<primary key>"`, where kind is the resource's short name, underscored (`change_request:…`). `fetch/2` splits on the first `:` and reads each kind once (ADR-003).
+`Flicker.Result.value` is `"<kind>:<primary key>"`, or `"<kind>:<tenant>:<primary key>"` for a resource with attribute multitenancy. Kind is the resource's `kind` option, or its short name, underscored (`change_request:…`). `fetch/2` reads each value back through the resource's primary read action, as the tenant the value names, and refuses a tenant other than a pinned `tenant`.
 
 ### 2. The federated provider
 
@@ -245,18 +247,18 @@ Ranked: 3, then 1, then 2. ADR-015 takes 3 and keeps a piece of each other: 1 su
 
 - **L0, declarations:** a `searchable` block per resource and one `use Flicker.Searchable.Provider`.
 - **L1, one resource's query:** `search_action :search` names an Ash read action that takes the typed text as its `:query` argument. The provider runs it in place of `match` for that resource, with the same actor, tenant, and scope filters. This is where the host's date parsing and `unnest(parts)` fragment go. `search MyApp.Search.Sessions` names a module implementing `Flicker.Searchable.Search` (`query(ash_query, text, context) :: Ash.Query.t()`) for a match that is not an action.
-- **L2, one provider rule:** the `use` macro defines `resources/1`, `plan/2`, `run/2`, `rank/2`, `to_result/3`, and `facets/0` as overridable callbacks of a `Flicker.Searchable.Provider` behaviour. A host that wants trigram-score ranking overrides `rank/2` alone:
+- **L2, one provider rule:** the `use` macro defines `resources/1`, `plan/2`, `run/2`, `rank/3`, `to_result/3`, and `facets/0` as overridable callbacks of a `Flicker.Searchable.Provider` behaviour. A host that wants trigram-score ranking overrides `rank/2` alone:
 
   ```elixir
   defmodule MyAppWeb.GlobalSearch do
     use Flicker.Searchable.Provider, otp_app: :my_app, scopes: [...]
 
     @impl Flicker.Searchable.Provider
-    def rank(groups, query), do: groups |> super(query) |> MyAppWeb.SearchRank.by_score(query)
+    def rank(groups, query, opts), do: groups |> super(query, opts) |> MyAppWeb.SearchRank.by_score(query)
   end
   ```
 
-- **L3, full takeover:** the host writes its own `Flicker.Provider` (ADR-001), and may still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/2`.
+- **L3, full takeover:** the host writes its own `Flicker.Provider` (ADR-001), and may still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/3`.
 
 `plan/2` returns `%Flicker.Searchable.Job{resource:, action:, tenant:, text:, scopes:}` structs, and `run/2` returns one `%Flicker.Searchable.Group{resource:, label:, order:, exact:, matches:}` per resource. Both are structs so they can grow fields without breaking an L2 override. `to_result/3` receives the record, its group, and a context map with `:exact?` and `:opts`.
 
@@ -272,7 +274,7 @@ use Flicker.Searchable.Provider,
   ]
 ```
 
-A provider-side value wins over the resource's. `present:` accepts `:group`, `:order`, `:icon`, `:label`, `:sublabel`, and `:href`.
+A provider-side value wins over the resource's. `present:` accepts `:group`, `:order`, `:icon`, `:label`, `:sublabel`, and `:href`, and any other key raises at compile time.
 
 ### 7. Documentation
 
@@ -314,7 +316,12 @@ Spike coverage is marked ✓.
 - ✓ A tenant-enforcing action is skipped with no `org:` pill, reads once per pinned organisation as that tenant, and its policy refuses an organisation the actor is not in.
 - ✓ A `search` module applies its own match in place of `match`.
 - ✓ The verifier warns for each tenant-scope-less case, is quiet with a tenant scope, and rejects `search_action` with `search`.
-- ✓ An L2 module overriding `rank/2`, `to_result/3`, or `resources/1` builds on `super`.
+- ✓ `Verifiers.Config` rejects unknown actions and fields, `search_action` with `read_action`, a `search_action` without its query argument, a scope with neither or both of a path and an argument, a bad scope path, and a composite primary key.
+- ✓ With `tenant` pinned, a typed `org:` value for another tenant matches nothing, and a tenant-less action stays inside the pinned tenant.
+- ✓ A raising or timed-out read is left out and logged with its resource.
+- ✓ Several reads of one resource share the group limit instead of the first filling it.
+- ✓ Two resources sharing a kind raise; a `kind` option keeps them apart.
+- ✓ An L2 module overriding `rank/3`, `to_result/3`, or `resources/1` builds on `super`.
 - ✓ `present:` overrides a resource's group, icon, and href, and an MFA href is called with the record first.
 
 ## Open questions

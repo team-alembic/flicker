@@ -37,11 +37,11 @@ L2 callbacks, each with a default the host can call through `super`:
 - `resources(opts)`: which resources take part.
 - `plan(query, opts)`: the reads to run, as `{resource, tenant, read_opts}` jobs. Tenancy lives here.
 - `run(jobs, opts)`: how the jobs execute (concurrency, timeouts, failure handling).
-- `rank(groups, query)`: the order of groups and of records within them.
+- `rank(groups, query, opts)`: the order of groups and of records within them.
 - `to_result(record, resource, context)`: the `Flicker.Result` for one record, including `meta.href`.
 - `facets()`: the scope facets.
 
-L3 is ADR-001's escape hatch, unchanged. The building blocks L2 uses (`Flicker.Searchable.Provider.plan/2`, `run/2`, `rank/2`) are public so an L3 provider can reuse them.
+L3 is ADR-001's escape hatch, unchanged. The building blocks L2 uses (`Flicker.Searchable.Provider.plan/2`, `run/2`, `rank/3`) are public so an L3 provider can reuse them.
 
 ### Where declarations live
 
@@ -60,9 +60,9 @@ A `scope` whose path is a resource's multitenancy attribute is the tenant scope.
 | No | `:enforce` | None. The resource is skipped |
 | No | `:bypass`, `:bypass_all`, `:allow_global` | One, filtered by the other scopes |
 
-Scope filters are applied to every read, whatever the action's tenancy. A tenant-less action read with `org:a` never returns another organisation's rows, even when its policy is too broad.
+A typed scope value counts only when the actor can read it from the scope's resource. A palette that passes `tenant` keeps the search inside that tenant, so a typed `org:` value for another tenant matches nothing. Scope filters are applied to every read, whatever the action's tenancy. A tenant-less action read with `org:a` never returns another organisation's rows, even when its policy is too broad.
 
-A resource with a tenant scope and a tenant-enforcing search action takes part only while `org:` is pinned. That is a valid choice: a host may want a large table searched only inside one organisation. A resource with attribute multitenancy and no tenant scope is almost always a mistake, so `Flicker.Searchable.Verifiers.Tenancy` warns at compile time in both cases. With a tenant-enforcing action, a global search skips the resource unless the palette passes `tenant`. With a tenant-less action, an `org:` pill leaves it out instead of narrowing it. The verifier rejects a block that sets both `search_action` and `search`.
+A resource with a tenant scope and a tenant-enforcing search action takes part only while `org:` is pinned. That is a valid choice: a host may want a large table searched only inside one organisation. A resource with attribute multitenancy and no tenant scope is almost always a mistake, so `Flicker.Searchable.Verifiers.Tenancy` warns at compile time in both cases. With a tenant-enforcing action, a global search skips the resource unless the palette passes `tenant`. With a tenant-less action, an `org:` pill leaves it out instead of narrowing it. `Flicker.Searchable.Verifiers.Config` rejects a block that names an action, field, argument, or scope path the resource lacks, sets `search_action` with `search` or `read_action`, or sits on a resource with a composite primary key.
 
 A search action receives the typed text as its `:query` argument, and `nil` when there is none. An exact-reference read passes `nil`, so one action serves both reads and the tenancy rule looks at one action per resource.
 
