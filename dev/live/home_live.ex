@@ -21,6 +21,8 @@ defmodule Dev.Live.Home do
      "paginate infinite scroll over a 220-artist AshResource population and a 150-row slow provider"},
     {"/palette", "Command palette",
      "Flicker.palette federated over the whole Dev.Music domain — grouped Artists/Albums/Genres, mod+k, navigate-on-select"},
+    {"/global-search", "Global search",
+     "Flicker.palette over every resource that uses Flicker.Searchable, opening with a genre:Rock pill"},
     {"/palette-themed", "Command palette — themed",
      "The same palette + federated provider, restyled fullscreen and on-brand via a theme override only"},
     {"/static-provider", "Static provider", "Pure-Elixir, no-Ash Flicker.Providers.Static path"},

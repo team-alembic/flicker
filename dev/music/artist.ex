@@ -13,7 +13,8 @@ defmodule Dev.Music.Artist do
   use Ash.Resource,
     domain: Dev.Music,
     data_layer: Ash.DataLayer.Ets,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [Flicker.Searchable]
 
   # Shared (non-private) table: the select component runs its search in a
   # `start_async` task — a different process from whoever seeded the data
@@ -94,6 +95,21 @@ defmodule Dev.Music.Artist do
       primary?(true)
       accept([:name, :status, :formed_on, :monthly_listeners, :label, :tier, :genre_id])
     end
+  end
+
+  # A whole artist name typed exactly ranks that artist first, ahead of the
+  # albums group that otherwise comes before it.
+  searchable do
+    group("Artists")
+    order(20)
+    icon("mic")
+    match([:name])
+    label(:name)
+    sublabel(:status)
+    sort(name: :asc)
+    href(fn artist -> "/records/artist/#{artist.id}" end)
+    reference(fn text -> [name: text] end)
+    scope(:genre, :genre_id)
   end
 
   policies do

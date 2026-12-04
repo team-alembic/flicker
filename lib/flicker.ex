@@ -332,6 +332,14 @@ defmodule Flicker do
         "provider; see the moduledoc for what's in and out of scope for facets-in-select in v1."
   )
 
+  attr(:default_facets, :list,
+    default: [],
+    doc:
+      "Facet pills already in place when the search opens, as `{key, value}` or `{key, value, label}` " <>
+        "tuples. A label shows on the pill in place of the raw value, such as an organisation's name for " <>
+        "its id. Adopted on mount and whenever the list changes; the user can still remove each pill."
+  )
+
   attr(:facet_trigger, :any,
     default: nil,
     doc: """
@@ -409,6 +417,7 @@ defmodule Flicker do
       messages={@messages}
       activate_with_keyboard={@activate_with_keyboard}
       facets={@resolved_facets}
+      default_facets={@default_facets}
       facet_trigger={@facet_trigger}
       paginate={@paginate}
       max_windows={@max_windows}
@@ -780,6 +789,13 @@ defmodule Flicker do
     doc: "Faceted key/value autocomplete over the search input (Spec 003) — see `Flicker.select/1`."
   )
 
+  attr(:default_facets, :list,
+    default: [],
+    doc:
+      "Facet pills in place each time the overlay opens, such as the current page's `org:` and `app:` " <>
+        "— see `Flicker.select/1`. Removing one lasts until the overlay closes."
+  )
+
   attr(:facet_trigger, :any,
     default: nil,
     doc:
@@ -841,6 +857,7 @@ defmodule Flicker do
       messages={@messages}
       activate_with_keyboard={@activate_with_keyboard}
       facets={@resolved_facets}
+      default_facets={@default_facets}
       facet_trigger={@facet_trigger}
       paginate={@paginate}
       max_windows={@max_windows}
