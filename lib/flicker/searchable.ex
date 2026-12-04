@@ -18,13 +18,14 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
     A shared scope facet declared with `scope` in a `searchable` block.
 
     `key` names a facet the federated provider offers across every searchable
-    resource, such as `:org`. `path` is the attribute, or relationship path ending
-    in an attribute, that this resource filters on for that facet.
+    resource, such as `:org`. Either `path`, the attribute or relationship path
+    this resource filters on for that facet, or `argument`, an argument of the
+    search action that receives each facet value in its own read.
     """
 
-    defstruct [:key, :path, :__identifier__, :__spark_metadata__]
+    defstruct [:key, :path, :argument, :__identifier__, :__spark_metadata__]
 
-    @type t :: %__MODULE__{key: atom(), path: [atom()]}
+    @type t :: %__MODULE__{key: atom(), path: [atom()] | nil, argument: atom() | nil}
   end
 
   defmodule Flicker.Searchable.Search do
@@ -131,14 +132,19 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
         name: :scope,
         describe: "Maps a shared scope facet, such as `org:`, to this resource's own attribute or path.",
         target: Flicker.Searchable.Scope,
-        args: [:key, :path],
+        args: [:key, {:optional, :path}],
         identifier: :key,
         schema: [
           key: [type: :atom, required: true, doc: "The shared facet key, such as `:org`."],
           path: [
             type: {:wrap_list, :atom},
-            required: true,
             doc: "An attribute (`:organisation_id`) or a relationship path ending in one (`[:app, :organisation_id]`)."
+          ],
+          argument: [
+            type: :atom,
+            doc:
+              "An argument of the search action that takes the facet value, such as `:app_id`. " <>
+                "Each value gets its own read. Set this or `path`, not both."
           ]
         ]
       }

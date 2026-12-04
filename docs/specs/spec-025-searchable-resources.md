@@ -87,6 +87,7 @@ Entities:
 
 - `reference parse` (repeatable). `parse` is `fn text -> nil | filter end`. A filter is anything `Ash.Query.do_filter/2` accepts: a keyword list, a map, or an `Ash.Expr`. A non-nil filter reads at most one record, which ranks first with `meta.exact: true`.
 - `scope key, path` (one per key). `key` is a shared facet key the provider declares. `path` is an attribute (`:organisation_id`) or a relationship path ending in one (`[:app, :organisation_id]`).
+- `scope key, argument: name`. The facet fills an argument of the search action instead of filtering a path. Each value gets its own read, and a resource whose argument is required and has no value is left out. The verifier rejects a scope with neither or both of `path` and `argument`, and an argument the search action does not take.
 
 Spark lifts the anonymous functions into the resource module at compile time, as it does for Ash's own `fn` options. `href` as `{m, f, a}` (called as `apply(m, f, [record | a])`) is in this spec because a `fn` that calls `MyAppWeb.*` makes the domain module depend on the web module at compile time; see the objection in section 5.
 
@@ -215,7 +216,7 @@ What The host's `RecordSearch` does that this DSL does not express yet:
 | A bare number matches `number` | `text_filter(:change_request)` | Integer `match` fields compare equal when the text parses as an integer |
 | ISO date matches `started_at` | `text_filter(:run)` | `read_action` with a `:query` argument; the provider passes the text when the action accepts one |
 | `unnest(parts)` fragment | `text_filter(:session)` | Same: the action owns the fragment |
-| `TestCase` reads `:current` with an `app_id` argument | `query(:test_case)` | `scope :app, argument: :app_id` maps a scope to an action argument |
+| `TestCase` reads `:current` with an `app_id` argument | `query(:test_case)` | `scope :app, argument: :app_id` (implemented) |
 | `:unlinked` / `:except` on the record picker | `constrain/3` | Stays host-side: it is a picker, not global search |
 
 ### The strongest objection
@@ -304,9 +305,10 @@ Spike coverage is marked ✓.
 - ✓ Removing that pill with its X, or `remove_last` with an empty input, widens the search; `remove_last` with text in the input keeps it.
 - ✓ Closing and reopening the palette restores the default pill.
 - A resource whose read raises or exceeds `:timeout` is left out and the other groups still render.
-- A `default_facets` key that is not a resolved facet raises `ArgumentError` naming the key (implemented, not yet tested).
-- A related-facet pick shows the related record's label on the pill (implemented, not yet tested).
-- Backspace's `remove_last` removes chips before pills in a `multiple` select with facets.
+- ✓ A `default_facets` key that is not a resolved facet raises `ArgumentError` naming the key.
+- ✓ A related-facet pick shows the related record's label on the pill, not its id.
+- ✓ Backspace's `remove_last` removes chips before pills in a `multiple` select with facets.
+- ✓ `scope :app, argument: :app_id` leaves the resource out with no `app:` value, passes each value to the action in its own read, and the verifier rejects an argument the action does not take.
 - ✓ A tenant-less `search_action` finds notes in every organisation the actor belongs to and none in others, receives the text as `:query`, and serves exact-reference reads with `query: nil`.
 - ✓ `org:` pinned on a tenant-less action plans one job with no tenant, and narrows results; pinned to an organisation the actor is not in, it returns nothing.
 - ✓ A tenant-enforcing action is skipped with no `org:` pill, reads once per pinned organisation as that tenant, and its policy refuses an organisation the actor is not in.

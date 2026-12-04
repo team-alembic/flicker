@@ -3,18 +3,19 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
     @moduledoc """
     One read a `Flicker.Searchable.Provider` plans: a resource, the tenant to
     read it as, the action to run, the trimmed text, and the scope facet values
-    to filter by.
+    to filter by, and the action arguments an argument scope fills in.
     """
 
     @enforce_keys [:resource, :action]
-    defstruct [:resource, :action, :tenant, text: "", scopes: %{}]
+    defstruct [:resource, :action, :tenant, text: "", scopes: %{}, arguments: %{}]
 
     @type t :: %__MODULE__{
             resource: module(),
             action: Ash.Resource.Actions.Read.t(),
             tenant: term(),
             text: String.t(),
-            scopes: %{atom() => [term()]}
+            scopes: %{atom() => [term()]},
+            arguments: %{atom() => term()}
           }
   end
 
@@ -75,7 +76,10 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
     scope. With values for it, a tenant-enforcing action reads once per value as
     that tenant, and a tenant-less action reads once, filtered to those values.
     Without values, a tenant-enforcing action is skipped unless `:tenant` is set,
-    and a tenant-less one reads once. Every read is filtered by every active scope.
+    and a tenant-less one reads once. Every read is filtered by every active
+    path scope. An argument scope instead passes each value to the search action
+    in its own read, and a resource whose required argument has no value is
+    left out.
     """
 
     @behaviour Flicker.Provider
@@ -258,10 +262,32 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
         action = search_action(resource)
         job = %Job{resource: resource, action: action, text: text, scopes: scopes}
 
-        resource
-        |> tenants(action, scopes, opts)
-        |> Enum.map(&%{job | tenant: &1})
+        for tenant <- tenants(resource, action, scopes, opts),
+            arguments <- argument_sets(resource, action, scopes) do
+          %{job | tenant: tenant, arguments: arguments}
+        end
       end)
+    end
+
+    # An argument scope fills one action argument per read, so each value is its
+    # own read. A required argument with no value leaves the resource out.
+    defp argument_sets(resource, action, scopes) do
+      resource
+      |> Info.searchable()
+      |> Enum.filter(&match?(%Scope{argument: argument} when not is_nil(argument), &1))
+      |> Enum.reduce_while([%{}], fn %Scope{key: key, argument: argument}, sets ->
+        case Map.fetch(scopes, key) do
+          {:ok, values} ->
+            {:cont, for(set <- sets, value <- values, do: Map.put(set, argument, value))}
+
+          :error ->
+            if required_argument?(action, argument), do: {:halt, []}, else: {:cont, sets}
+        end
+      end)
+    end
+
+    defp required_argument?(action, name) do
+      Enum.any?(action.arguments, &(&1.name == name and not &1.allow_nil? and is_nil(&1.default)))
     end
 
     @doc """
@@ -400,7 +426,10 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
     # A search action matches the text itself, so it gets the text as `:query`;
     # `nil` asks it for no text filter, as an exact-reference read needs.
     defp base_query(%Job{resource: resource, action: action} = job, text, opts) do
-      args = if Info.option(resource, :search_action), do: %{query: blank_to_nil(text)}, else: %{}
+      args =
+        if Info.option(resource, :search_action),
+          do: Map.put(job.arguments, :query, blank_to_nil(text)),
+          else: job.arguments
 
       resource
       |> Ash.Query.for_read(action.name, args, actor: opts[:actor], tenant: job.tenant)
@@ -413,8 +442,10 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
 
     defp scope_filter(query, %Job{resource: resource, scopes: scopes}) do
       Enum.reduce(scopes, query, fn {key, values}, query ->
-        %Scope{path: path} = Info.scope(resource, key)
-        Ash.Query.filter_input(query, nest(path, %{"in" => values}))
+        case Info.scope(resource, key) do
+          %Scope{path: nil} -> query
+          %Scope{path: path} -> Ash.Query.filter_input(query, nest(path, %{"in" => values}))
+        end
       end)
     end
 

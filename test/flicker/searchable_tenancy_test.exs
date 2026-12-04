@@ -95,6 +95,37 @@ if Code.ensure_loaded?(Ash) do
       end
     end
 
+    describe "an argument scope" do
+      test "leaves the resource out while its required argument has no value", ctx do
+        app = Tenancy.app!(ctx.acme, "Shop")
+        Tenancy.case!(app, "Case #{ctx.word}")
+
+        refute ctx.word |> search(actor([ctx.acme])) |> Enum.any?(&(&1.group == "Cases"))
+      end
+
+      test "passes each app: value to the action in its own read", ctx do
+        shop = Tenancy.app!(ctx.acme, "Shop")
+        admin = Tenancy.app!(ctx.acme, "Admin")
+        blog = Tenancy.app!(ctx.acme, "Blog")
+        Tenancy.case!(shop, "Shop #{ctx.word}")
+        Tenancy.case!(admin, "Admin #{ctx.word}")
+        Tenancy.case!(blog, "Blog #{ctx.word}")
+
+        assert "app:#{shop.id} #{ctx.word}" |> search(actor([ctx.acme])) |> titles() == ["Shop #{ctx.word}"]
+
+        assert "app:#{shop.id} app:#{admin.id} #{ctx.word}" |> search(actor([ctx.acme])) |> titles() |> Enum.sort() ==
+                 ["Admin #{ctx.word}", "Shop #{ctx.word}"]
+      end
+
+      test "leaves resources without the scope out, as a path scope does", ctx do
+        shop = Tenancy.app!(ctx.acme, "Shop")
+        Tenancy.note!(ctx.acme, "Note #{ctx.word}")
+        Tenancy.case!(shop, "Case #{ctx.word}")
+
+        assert "app:#{shop.id} #{ctx.word}" |> search(actor([ctx.acme])) |> Enum.map(& &1.group) == ["Cases"]
+      end
+    end
+
     describe "the tenancy verifier" do
       defp compile(body) do
         name = Module.concat(__MODULE__, "Fixture#{System.unique_integer([:positive])}")
@@ -175,6 +206,38 @@ if Code.ensure_loaded?(Ash) do
           )
 
         assert output == ""
+      end
+
+      test "rejects an argument scope the search action does not take" do
+        name = Module.concat(__MODULE__, "Arg#{System.unique_integer([:positive])}")
+
+        capture_io(:stderr, fn ->
+          Code.compile_quoted(
+            quote do
+              defmodule unquote(name) do
+                use Ash.Resource, domain: nil, data_layer: Ash.DataLayer.Ets, extensions: [Flicker.Searchable]
+
+                attributes do
+                  uuid_primary_key(:id)
+                end
+
+                actions do
+                  defaults([:read])
+                end
+
+                searchable do
+                  label(:id)
+                  scope(:app, argument: :app_id)
+                end
+              end
+            end
+          )
+        end)
+
+        assert {:error, %Spark.Error.DslError{message: message}} =
+                 Flicker.Searchable.Verifiers.Tenancy.verify(name.spark_dsl_config())
+
+        assert message =~ "names :app_id, which the search action does not take"
       end
 
       test "rejects search_action and search together" do

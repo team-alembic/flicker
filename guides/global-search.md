@@ -101,6 +101,24 @@ scope :org, :organisation_id
 
 A path can cross a relationship: `scope :org, [:app, :organisation_id]`.
 
+A scope can fill an argument of the search action instead of filtering a field. Use this when the action needs the value itself, such as a read that returns the latest version of each record in one app:
+
+```elixir
+actions do
+  read :current do
+    argument :app_id, :uuid, allow_nil?: false
+    # ...
+  end
+end
+
+searchable do
+  read_action :current
+  scope :app, argument: :app_id
+end
+```
+
+Each `app:` value gets its own read. While the argument is required and no `app:` pill is in place, the resource is left out.
+
 While a scope facet is active, a resource that does not declare that scope is left out. With an `app:` pill in place, members drop out of the results, because a member belongs to no app.
 
 ## Searching across tenants
