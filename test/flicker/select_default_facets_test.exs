@@ -63,5 +63,31 @@ if Code.ensure_loaded?(Ash) do
       session = backspace(session)
       refute_has(session, "[aria-label='Active filters']")
     end
+
+    test "a changed default_facets list swaps the old default pill for the new one, keeps user pills and re-searches" do
+      session = %{"default_facets" => [{:status, :active}]} |> visit_select() |> type("verified?:false Jo")
+
+      assert_has(session, "[role='option']", text: "Joey Turner")
+      refute_has(session, "[role='option']", text: "Jordan Blake")
+
+      send(session.view.pid, {:set_default_facets, [{:status, :inactive}]})
+      LiveViewTest.render_async(session.view, 2_000)
+
+      assert_has(session, "[aria-label='Active filters'] [role='listitem']", text: "Inactive")
+      refute_has(session, "[aria-label='Active filters'] [role='listitem']", text: "Active")
+      assert_has(session, "[aria-label='Active filters'] [role='listitem']", text: "Verified?")
+      assert_has(session, "[role='option']", text: "Jordan Blake")
+      refute_has(session, "[role='option']", text: "Joey Turner")
+    end
+
+    test "Backspace in an empty input on a single select removes the last pill" do
+      session = %{"default_facets" => [{:status, :active}]} |> visit_select() |> type("verified?:false ")
+
+      assert_has(session, "[aria-label='Active filters'] [role='listitem']", text: "Verified?")
+
+      session = backspace(session)
+      refute_has(session, "[aria-label='Active filters'] [role='listitem']", text: "Verified?")
+      assert_has(session, "[aria-label='Active filters'] [role='listitem']", text: "Active")
+    end
   end
 end

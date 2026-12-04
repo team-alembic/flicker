@@ -100,6 +100,7 @@ defmodule Flicker.Components.Select do
   def update(assigns, socket) do
     prev_actor = socket.assigns[:actor]
     prev_tenant = socket.assigns[:tenant]
+    prev_defaults = socket.assigns[:adopted_default_facets]
 
     socket =
       socket
@@ -161,24 +162,31 @@ defmodule Flicker.Components.Select do
       |> assign(:connected?, Phoenix.LiveView.connected?(socket))
       |> resolve_selected()
       |> research_on_scope_change(prev_actor, prev_tenant)
+      |> research_on_default_facets_change(prev_defaults)
 
     {:ok, socket}
   end
 
   # Edge-detected like the palette's `open`: a host re-render with the same
-  # list never clobbers pills the user has since removed, but a new list (the
-  # host navigated to another org) replaces them.
+  # list never clobbers pills the user has since removed. A new list (the host
+  # navigated to another org) swaps the previous defaults still committed for
+  # the new ones and keeps the pills the user added.
   defp adopt_default_facets(socket) do
     defaults = socket.assigns[:default_facets] || []
+    previous = Map.get(socket.assigns, :adopted_default_facets)
 
-    if Map.get(socket.assigns, :adopted_default_facets) == defaults do
+    if previous == defaults do
       socket
     else
-      {committed, labels} = normalise_default_facets(defaults, socket.assigns.facets)
+      {new_committed, labels} = normalise_default_facets(defaults, socket.assigns.facets)
+      {old_committed, _labels} = normalise_default_facets(previous || [], socket.assigns.facets)
+      dropped = old_committed -- new_committed
+      kept = Enum.reject(socket.assigns.committed, &(&1 in dropped))
+      added = Enum.reject(new_committed, &(&1 in kept))
 
       socket
       |> assign(:adopted_default_facets, defaults)
-      |> assign(:committed, committed)
+      |> assign(:committed, kept ++ added)
       |> update(:facet_value_labels, &Map.merge(&1, labels))
     end
   end
@@ -227,6 +235,22 @@ defmodule Flicker.Components.Select do
   end
 
   defp research_on_scope_change(socket, _prev_actor, _prev_tenant), do: socket
+
+  defp research_on_default_facets_change(%{assigns: %{connected?: true}} = socket, prev_defaults)
+       when not is_nil(prev_defaults) do
+    changed? = socket.assigns.adopted_default_facets != prev_defaults
+    active? = socket.assigns.open or socket.assigns.query != ""
+
+    if changed? and active? do
+      socket
+      |> assign(:dispatch_trigger, :facet_commit)
+      |> apply_query(socket.assigns.query, socket.assigns.cursor)
+    else
+      socket
+    end
+  end
+
+  defp research_on_default_facets_change(socket, _prev_defaults), do: socket
 
   @impl true
   def handle_event("focus", _params, socket) do

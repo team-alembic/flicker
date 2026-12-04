@@ -31,6 +31,10 @@ if Code.ensure_loaded?(Ash) do
     end
 
     @impl true
+    def handle_info({:set_default_facets, default_facets}, socket) do
+      {:noreply, assign(socket, :default_facets, default_facets)}
+    end
+
     def handle_info({:artist_selected, result}, socket) do
       {:noreply, assign(socket, :selected_result, result)}
     end
