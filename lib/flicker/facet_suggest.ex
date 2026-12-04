@@ -391,6 +391,10 @@ defmodule Flicker.FacetSuggest do
   def resolve_facets(_assigns), do: []
 
   defp provider_facets(module) do
-    if function_exported?(module, :facets, 0), do: module.facets(), else: []
+    # `function_exported?/3` does not load the module, so an unloaded provider
+    # would otherwise report no facets on its first render.
+    if Code.ensure_loaded?(module) and function_exported?(module, :facets, 0),
+      do: module.facets(),
+      else: []
   end
 end

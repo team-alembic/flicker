@@ -1,4 +1,30 @@
 if Code.ensure_loaded?(Ash) do
+  defmodule Flicker.SearchableProviderTest.Overridden do
+    @moduledoc false
+
+    use Flicker.Searchable.Provider,
+      domains: [Dev.Music],
+      present: [{Dev.Music.Album, group: "Records", icon: "album", href: {__MODULE__, :href, ["/x"]}}]
+
+    @impl Flicker.Searchable.Provider
+    def rank(groups, query), do: groups |> super(query) |> Enum.reverse()
+
+    @impl Flicker.Searchable.Provider
+    def to_result(record, group, context),
+      do: record |> super(group, context) |> Map.update!(:meta, &Map.put(&1, :custom, true))
+
+    def href(album, prefix), do: "#{prefix}/#{album.id}"
+  end
+
+  defmodule Flicker.SearchableProviderTest.ArtistsOnly do
+    @moduledoc false
+
+    use Flicker.Searchable.Provider, domains: [Dev.Music]
+
+    @impl Flicker.Searchable.Provider
+    def resources(opts), do: opts |> super() |> List.delete(Dev.Music.Album)
+  end
+
   defmodule Flicker.SearchableProviderTest do
     use ExUnit.Case, async: true
 
@@ -87,6 +113,31 @@ if Code.ensure_loaded?(Ash) do
       {:ok, fetched} = GlobalSearch.fetch([artist.value, album.value], actor: @actor)
 
       assert fetched |> Enum.map(& &1.value) |> Enum.sort() == Enum.sort([artist.value, album.value])
+    end
+
+    describe "taking over one provider callback (L2)" do
+      alias Flicker.SearchableProviderTest.{ArtistsOnly, Overridden}
+
+      test "an overridden rank/2 and to_result/3 build on the defaults" do
+        {:ok, results} = Overridden.search(%Query{text: "Casey"}, actor: @actor)
+
+        assert results |> Enum.map(& &1.group) |> Enum.dedup() == ["Artists", "Records"]
+        assert Enum.all?(results, & &1.meta.custom)
+      end
+
+      test "present: overrides a resource's group, icon, and href, with an MFA href" do
+        {:ok, results} = Overridden.search(%Query{text: "Casey Cassidy's Album 1"}, actor: @actor)
+        album = Enum.find(results, &(&1.group == "Records"))
+
+        assert album.meta.icon == "album"
+        assert album.meta.href == "/x/#{album.meta.record.id}"
+      end
+
+      test "an overridden resources/1 leaves a resource out" do
+        {:ok, results} = ArtistsOnly.search(%Query{text: "Casey"}, actor: @actor)
+
+        assert results |> Enum.map(& &1.group) |> Enum.uniq() == ["Artists"]
+      end
     end
   end
 end

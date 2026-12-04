@@ -62,7 +62,9 @@ A `scope` whose path is a resource's multitenancy attribute is the tenant scope.
 
 Scope filters are applied to every read, whatever the action's tenancy. A tenant-less action read with `org:a` never returns another organisation's rows, even when its policy is too broad.
 
-A resource with attribute multitenancy and only `:enforce` actions cannot take part in an unscoped global search. A Spark verifier reports this at compile time: a resource that silently drops out reads as "search is broken". The verifier also warns when the search action bypasses tenancy and the resource declares no tenant scope.
+A resource with a tenant scope and a tenant-enforcing search action takes part only while `org:` is pinned. That is a valid choice: a host may want a large table searched only inside one organisation. A resource with attribute multitenancy and no tenant scope is almost always a mistake, so `Flicker.Searchable.Verifiers.Tenancy` warns at compile time in both cases. With a tenant-enforcing action, a global search skips the resource unless the palette passes `tenant`. With a tenant-less action, an `org:` pill leaves it out instead of narrowing it. The verifier rejects a block that sets both `search_action` and `search`.
+
+A search action receives the typed text as its `:query` argument, and `nil` when there is none. An exact-reference read passes `nil`, so one action serves both reads and the tenancy rule looks at one action per resource.
 
 Flicker does not list an actor's tenants to fan out over. Reading every tenant the actor can see, then every resource under each, multiplies reads by tenants on every keystroke. A host that wants it overrides `plan/2`.
 
@@ -77,7 +79,7 @@ Flicker does not list an actor's tenants to fan out over. Reading every tenant t
 
 - An Ash host gets a global palette from one provider module and a block per resource.
 - Flicker gains its first Spark extension. `spark` becomes a direct optional dependency, compiled only when present, following [ADR-006](./adr-006-core-depends-only-on-provider.md).
-- The L2 callbacks are public API under semver. Changing `plan/2`'s job shape is a breaking change, so the job is a struct, not a tuple.
+- The L2 callbacks are public API under semver. Changing `plan/2`'s job shape is a breaking change, so the job is a struct (`Flicker.Searchable.Job`), and so is a resource's contribution (`Flicker.Searchable.Group`).
 - Matching quality is the host's to improve. The default `contains` scans the scoped rows of each table. Flicker documents L1 as the answer, and does not ship a search index.
 - Tenancy is documented as its own guide section, with the table above, a worked tenant-less action and policy, the two leak mistakes, and a test a host can copy to prove one tenant cannot find another's records. Shipping the DSL without that guide is not done.
 - [ADR-004](./adr-004-authorization-via-actor-and-policies.md) holds unchanged: every read runs as the actor. A tenant-less search action moves tenant isolation from the tenant to the policy, and the guide says so on the action's own example.

@@ -114,8 +114,6 @@ With attribute multitenancy, every read of a resource names a tenant, unless its
 | No | `:enforce` | None: the resource is skipped |
 | No | `:bypass`, `:bypass_all`, or `:allow_global` | One, filtered by the other scopes |
 
-The spike reads once per value in both "Yes" rows. The single filtered read is the planned behaviour.
-
 The scope filter is applied to every read in every row. A tenant-less read with `org:a` in place never returns another organisation's rows.
 
 ### A search action without a tenant
@@ -142,6 +140,8 @@ end
 ```
 
 `multitenancy :bypass_all` drops the tenant from the read, so the tenant no longer isolates organisations from each other. The policy does that now. Write the policy before you add the action, and test it (see below).
+
+The compiler warns about a searchable, attribute-multitenant resource that declares no `scope` on its multitenancy attribute. With a tenant-enforcing action, a global search would skip it unless the palette passes `tenant`. With a tenant-less one, an `org:` pill would leave it out instead of narrowing it. A resource with a tenant scope and only a tenant-enforcing action is searched only while `org:` is pinned. Choose that for a table too large to search across every organisation.
 
 ### Two ways to leak another tenant's rows
 
@@ -171,6 +171,62 @@ end
 ```
 
 The second search pins `org:` to the other organisation, which reads with that organisation as the tenant. The policy on the tenant-enforced action must refuse it too.
+
+## Taking over from the defaults
+
+Each part of the default search can be replaced on its own.
+
+### One resource's match
+
+`search_action` names a read action that matches the text itself. It receives the text as its `:query` argument, and `nil` when there is none, so the same action serves an empty palette and exact-reference reads:
+
+```elixir
+actions do
+  read :search do
+    multitenancy :bypass_all
+    argument :query, :string, allow_nil?: true
+    filter expr(is_nil(^arg(:query)) or fragment("? % ?", title, ^arg(:query)))
+  end
+end
+
+searchable do
+  search_action :search
+  # ...
+end
+```
+
+The provider still applies the scope filters, the actor, and the tenant. When the match cannot be an action, `search MyApp.Search.Sessions` names a module implementing `Flicker.Searchable.Search`, whose `query/3` adds the match to the query it is given.
+
+### One provider rule
+
+The module that `use`s `Flicker.Searchable.Provider` can override `resources/1`, `plan/2`, `run/2`, `rank/2`, and `to_result/3`, and call `super` for the default:
+
+```elixir
+defmodule MyAppWeb.GlobalSearch do
+  use Flicker.Searchable.Provider, otp_app: :my_app, scopes: [...]
+
+  @impl Flicker.Searchable.Provider
+  def rank(groups, query), do: groups |> super(query) |> MyAppWeb.SearchRank.by_score(query)
+end
+```
+
+`plan/2` returns `Flicker.Searchable.Job` structs and `run/2` returns `Flicker.Searchable.Group` structs, so an override reads and returns named fields.
+
+### Presentation from the web layer
+
+`present:` sets a resource's `group`, `order`, `icon`, `label`, `sublabel`, or `href` from the provider, and wins over the resource's own block. Keep paths and icons out of domain modules this way:
+
+```elixir
+use Flicker.Searchable.Provider,
+  otp_app: :my_app,
+  present: [{MyApp.Acceptance.ChangeRequest, icon: "pencil-ruler", href: {MyAppWeb.Paths, :change_request, []}}]
+```
+
+An `{module, function, args}` href is called with the record first.
+
+### The whole provider
+
+A host can write its own `Flicker.Provider` instead, as the [providers guide](providers.md) describes, and still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/2`.
 
 ## See also
 

@@ -27,6 +27,18 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
     @type t :: %__MODULE__{key: atom(), path: [atom()]}
   end
 
+  defmodule Flicker.Searchable.Search do
+    @moduledoc """
+    A resource's own text match, named with `search` in its `searchable` block.
+
+    `query/3` receives the scoped, actor-bound `Ash.Query` and the trimmed text,
+    and returns the query with the match applied. The context map carries
+    `:resource`, `:actor`, and `:tenant`.
+    """
+
+    @callback query(Ash.Query.t(), String.t(), map()) :: Ash.Query.t()
+  end
+
   defmodule Flicker.Searchable.Dsl do
     @moduledoc false
 
@@ -65,8 +77,19 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
             doc: "A field, or `fn record -> String.t() | nil end`."
           ],
           href: [
-            type: {:fun, 1},
-            doc: "`fn record -> path end`, set as `meta.href` for navigate-on-select."
+            type: {:or, [{:fun, 1}, {:tuple, [:atom, :atom, {:list, :any}]}]},
+            doc:
+              "`fn record -> path end` or `{module, function, args}`, called with the record first. Set as `meta.href`."
+          ],
+          search_action: [
+            type: :atom,
+            doc:
+              "A read action that does its own text matching, given the typed text as its `:query` argument " <>
+                "(`nil` for no text). Replaces `match` and `read_action` for this resource."
+          ],
+          search: [
+            type: {:behaviour, Flicker.Searchable.Search},
+            doc: "A module whose `query/3` applies the text match, in place of `match`."
           ],
           read_action: [
             type: :atom,
@@ -143,7 +166,9 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
     what each user finds.
     """
 
-    use Spark.Dsl.Extension, sections: [Flicker.Searchable.Dsl.section()]
+    use Spark.Dsl.Extension,
+      sections: [Flicker.Searchable.Dsl.section()],
+      verifiers: [Flicker.Searchable.Verifiers.Tenancy]
   end
 
   defmodule Flicker.Searchable.Info do

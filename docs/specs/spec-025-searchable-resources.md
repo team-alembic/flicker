@@ -75,7 +75,9 @@ Section options:
 | `match` | `[atom]` | `[]` | Fields the free text matches, case-insensitive `contains` |
 | `label` | atom or `fn record -> String.t() end` | required | `Flicker.Result.label` |
 | `sublabel` | atom or `fn/1` | `nil` | `Flicker.Result.sublabel` |
-| `href` | `fn/1` (spike); `fn/1` or `{m, f, a}` (proposed) | `nil` | `meta.href`, navigate-on-select |
+| `href` | `fn/1` or `{m, f, a}` | `nil` | `meta.href`, navigate-on-select |
+| `search_action` | atom | `nil` | A read action that matches the text itself, given as `:query` (L1) |
+| `search` | module | `nil` | A `Flicker.Searchable.Search` whose `query/3` applies the match (L1) |
 | `read_action` | atom | primary read | The action every search read runs |
 | `load` | any | `[]` | Loads for labels and hrefs |
 | `sort` | any | `nil` | Order within the group |
@@ -147,12 +149,14 @@ The host's resources use attribute multitenancy on `organisation_id`. A read of 
 - **A. One read per tenant.** The provider detects a scope whose path is the resource's `Ash.Resource.Info.multitenancy_attribute/1` and reads once per value of that facet, as that tenant. With `org:a` pinned this is one read per resource, through the resource's normal tenant-enforced action and its `organisation_id`-leading indexes. With no `org:` value the provider would first have to list the organisations the actor can read, then read every resource under each. Seven kinds across twenty organisations is 140 reads per keystroke.
 - **B. A tenant-less action.** The resource names `read_action :search`, declared with `multitenancy :bypass_all` (The host's `App.across_organisations` does this today, its ADR-022). One read per resource. The resource's policies (AshGrant) must then scope rows to what the actor may read, because the tenant no longer does.
 
-The spike does A when the tenant scope has values, and otherwise reads once with the palette's `tenant` attr (usually `nil`), which needs B's action. Recommended rule for the shipped version:
+The provider implements this rule in `plan/2`:
 
 - Tenant scope pinned to values, action enforces tenancy: A, one read per value.
-- Tenant scope pinned, action is `:bypass`, `:bypass_all`, or `:allow_global`: one read with the `in` filter. The spike still fans out per tenant here.
-- Tenant scope not pinned, action enforces tenancy: skip the resource and log once at compile time from a Spark verifier (`Ash.Resource.Info.action/2` exposes the action's `multitenancy`). A silent skip at runtime reads as "no results".
-- Tenant scope not pinned, action is tenant-less: B.
+- Tenant scope pinned, action is `:bypass`, `:bypass_all`, or `:allow_global`: one read with the `in` filter.
+- Tenant scope not pinned, action enforces tenancy: skipped, unless the palette passes `tenant`.
+- Tenant scope not pinned, action is tenant-less: B, one read.
+
+`Flicker.Searchable.Verifiers.Tenancy` warns at compile time when an attribute-multitenant resource declares no scope on its multitenancy attribute. With an enforcing action it would never appear in an unscoped search. With a tenant-less one an `org:` pill would drop it rather than narrow it. A resource with a tenant scope and an enforcing action is searched only while `org:` is pinned, and the verifier stays quiet: that is a valid choice for a large table.
 
 Scope filters are applied in every case, so a `:bypass_all` action read with `org:a` never returns another organisation's rows even if its policy is too broad.
 
@@ -182,7 +186,11 @@ Rejected names: `committed` (internal vocabulary), `initial_facets` (wrong for t
 
 #### 4c. Related facet pills show the id
 
-Picking `org:Acme` from a related-facet suggestion inserted `org:<uuid>`, and the pill then showed the uuid. `Flicker.FacetSuggest.related_suggestion/2` now carries `meta.facet_value: {key, value, label}`, and `Flicker.Components.Select` keeps a `facet_value_labels` map that `build_facet_pills/3` reads. `default_facets` labels go into the same map. `Flicker.search/1` has the same gap and is not changed in the spike.
+Picking `org:Acme` from a related-facet suggestion inserted `org:<uuid>`, and the pill then showed the uuid. `Flicker.FacetSuggest.related_suggestion/2` now carries `meta.facet_value: {key, value, label}`, and `Flicker.Components.Select` keeps a `facet_value_labels` map that `build_facet_pills/3` reads. `default_facets` labels go into the same map. `Flicker.search/1` has the same gap and is not changed yet.
+
+#### 4e. An unloaded provider reports no facets
+
+`Flicker.FacetSuggest.resolve_facets/1` checked `function_exported?(module, :facets, 0)` without loading the module. A palette whose `source` had not been loaded yet rendered with no facets on its first render, and `default_facets` then raised for an unknown key. It now calls `Code.ensure_loaded?/1` first. `Flicker.Provider`'s `facet_counts/3` check has the same pattern; it runs after a search has loaded the module, so it is left alone.
 
 #### 4d. Related facets ignore the read action
 
@@ -234,7 +242,7 @@ Ranked: 3, then 1, then 2. ADR-015 takes 3 and keeps a piece of each other: 1 su
 
 [ADR-015](../adrs/adr-015-searchable-resources-with-layered-takeover.md) decides that a host can replace any one part of the default and keep the rest. The layers, from least to most host code:
 
-- **L0, declarations:** a `searchable` block per resource and one `use Flicker.Searchable.Provider`. This is what the spike implements.
+- **L0, declarations:** a `searchable` block per resource and one `use Flicker.Searchable.Provider`.
 - **L1, one resource's query:** `search_action :search` names an Ash read action that takes the typed text as its `:query` argument. The provider runs it in place of `match` for that resource, with the same actor, tenant, and scope filters. This is where the host's date parsing and `unnest(parts)` fragment go. `search MyApp.Search.Sessions` names a module implementing `Flicker.Searchable.Search` (`query(ash_query, text, context) :: Ash.Query.t()`) for a match that is not an action.
 - **L2, one provider rule:** the `use` macro defines `resources/1`, `plan/2`, `run/2`, `rank/2`, `to_result/3`, and `facets/0` as overridable callbacks of a `Flicker.Searchable.Provider` behaviour. A host that wants trigram-score ranking overrides `rank/2` alone:
 
@@ -249,7 +257,9 @@ Ranked: 3, then 1, then 2. ADR-015 takes 3 and keeps a piece of each other: 1 su
 
 - **L3, full takeover:** the host writes its own `Flicker.Provider` (ADR-001), and may still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/2`.
 
-`plan/2` returns `%Flicker.Searchable.Job{resource:, tenant:, action:, filters:}` structs, not tuples, so the job can grow fields without breaking an L2 override.
+`plan/2` returns `%Flicker.Searchable.Job{resource:, action:, tenant:, text:, scopes:}` structs, and `run/2` returns one `%Flicker.Searchable.Group{resource:, label:, order:, exact:, matches:}` per resource. Both are structs so they can grow fields without breaking an L2 override. `to_result/3` receives the record, its group, and a context map with `:exact?` and `:opts`.
+
+A search action's `:query` argument must accept `nil`, meaning no text filter. The provider passes `nil` for an empty input and for exact-reference reads, so one action serves both.
 
 Presentation can be declared in the provider, keyed by resource, so web concerns stay in the web layer:
 
@@ -261,7 +271,7 @@ use Flicker.Searchable.Provider,
   ]
 ```
 
-A provider-side value wins over the resource's. The spike implements none of section 6.
+A provider-side value wins over the resource's. `present:` accepts `:group`, `:order`, `:icon`, `:label`, `:sublabel`, and `:href`.
 
 ### 7. Documentation
 
@@ -275,7 +285,7 @@ A new `guides/global-search.md`, listed under Features in `mix.exs`, ships with 
 6. Taking over: L1 to L3 with one example each.
 7. Performance: reads per keystroke, `:group_limit`, `:max_concurrency`, the indexes a scope filter wants, and when to move matching into an L1 action.
 
-The spike branch carries a first draft of sections 1, 2, 4, and 5.
+The spike branch carries a first draft of sections 1, 2, 4, 5, and 6.
 
 ## Acceptance criteria
 
@@ -293,11 +303,17 @@ Spike coverage is marked ✓.
 - ✓ A palette with `default_facets={[{:genre, id, "Rock"}]}` opens with a "Rock" pill and scopes results to it.
 - ✓ Removing that pill with its X, or `remove_last` with an empty input, widens the search; `remove_last` with text in the input keeps it.
 - ✓ Closing and reopening the palette restores the default pill.
-- A resource read with an attribute-multitenant action and `org:a org:b` runs as tenant `a` and tenant `b`, and returns rows of both (needs a multitenant fixture in `dev/`).
 - A resource whose read raises or exceeds `:timeout` is left out and the other groups still render.
 - A `default_facets` key that is not a resolved facet raises `ArgumentError` naming the key (implemented, not yet tested).
 - A related-facet pick shows the related record's label on the pill (implemented, not yet tested).
 - Backspace's `remove_last` removes chips before pills in a `multiple` select with facets.
+- ✓ A tenant-less `search_action` finds notes in every organisation the actor belongs to and none in others, receives the text as `:query`, and serves exact-reference reads with `query: nil`.
+- ✓ `org:` pinned on a tenant-less action plans one job with no tenant, and narrows results; pinned to an organisation the actor is not in, it returns nothing.
+- ✓ A tenant-enforcing action is skipped with no `org:` pill, reads once per pinned organisation as that tenant, and its policy refuses an organisation the actor is not in.
+- ✓ A `search` module applies its own match in place of `match`.
+- ✓ The verifier warns for each tenant-scope-less case, is quiet with a tenant scope, and rejects `search_action` with `search`.
+- ✓ An L2 module overriding `rank/2`, `to_result/3`, or `resources/1` builds on `super`.
+- ✓ `present:` overrides a resource's group, icon, and href, and an MFA href is called with the record first.
 
 ## Open questions
 
@@ -306,4 +322,4 @@ Spike coverage is marked ✓.
 - `Task.async_stream/3` does not carry Ash's process context (`Ash.ProcessHelpers.get_context_for_transfer/1`) into the tasks. Use `Ash.ProcessHelpers.async/2`, or read sequentially when `:max_concurrency` is 1? Ecto's SQL sandbox follows `$callers`, so tests work either way.
 - Reference collisions across apps: `CR-1` exists in every app. With no `app:` pill an exact reference can return one record per app. Should the group show the app in the sublabel by default, or should `reference` take a `scope_required: [:app]` option?
 - A resource that does not declare an active scope is dropped. People (members) carry `organisation_id` but no `app_id`, so `app:x` hides every person. Is a per-scope `missing: :include` worth its complexity?
-- Should the Spark verifier for an unsearchable tenant-enforced resource be a warning or a compile error? A host might want a resource searchable only when `org:` is pinned.
+- Should the tenancy verifier's warnings become errors? Both cases it warns about are almost always mistakes, but an error would block a host that sets `tenant` on every palette on purpose.
