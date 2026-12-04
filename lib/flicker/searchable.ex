@@ -1,0 +1,180 @@
+if Code.ensure_loaded?(Spark.Dsl.Extension) do
+  defmodule Flicker.Searchable.Reference do
+    @moduledoc """
+    An exact-reference parser declared with `reference` in a `searchable` block.
+
+    `parse` receives the trimmed search text and returns `nil` when the text is
+    not a reference to this resource, or a filter (anything `Ash.Query.do_filter/2`
+    accepts) that names the one record the reference points at.
+    """
+
+    defstruct [:parse, :__identifier__, :__spark_metadata__]
+
+    @type t :: %__MODULE__{parse: (String.t() -> term() | nil)}
+  end
+
+  defmodule Flicker.Searchable.Scope do
+    @moduledoc """
+    A shared scope facet declared with `scope` in a `searchable` block.
+
+    `key` names a facet the federated provider offers across every searchable
+    resource, such as `:org`. `path` is the attribute, or relationship path ending
+    in an attribute, that this resource filters on for that facet.
+    """
+
+    defstruct [:key, :path, :__identifier__, :__spark_metadata__]
+
+    @type t :: %__MODULE__{key: atom(), path: [atom()]}
+  end
+
+  defmodule Flicker.Searchable.Dsl do
+    @moduledoc false
+
+    @doc false
+    def section do
+      %Spark.Dsl.Section{
+        name: :searchable,
+        describe: "How this resource appears in a federated Flicker search.",
+        entities: [reference(), scope()],
+        schema: [
+          group: [
+            type: :string,
+            doc: "The group heading. Defaults to the resource's short name, pluralised."
+          ],
+          order: [
+            type: :integer,
+            default: 100,
+            doc: "Group order across resources; lower comes first."
+          ],
+          icon: [
+            type: :string,
+            doc: "An icon name, carried as `meta.icon` for the host's option slot."
+          ],
+          match: [
+            type: {:list, :atom},
+            default: [],
+            doc: "Attributes or calculations the free text matches, case-insensitively, as a substring."
+          ],
+          label: [
+            type: {:or, [:atom, {:fun, 1}]},
+            required: true,
+            doc: "A field, or `fn record -> String.t() end`."
+          ],
+          sublabel: [
+            type: {:or, [:atom, {:fun, 1}]},
+            doc: "A field, or `fn record -> String.t() | nil end`."
+          ],
+          href: [
+            type: {:fun, 1},
+            doc: "`fn record -> path end`, set as `meta.href` for navigate-on-select."
+          ],
+          read_action: [
+            type: :atom,
+            doc: "The read action to run. Defaults to the primary read action."
+          ],
+          load: [
+            type: :any,
+            default: [],
+            doc: "Loads applied to every read, for labels and hrefs."
+          ],
+          sort: [type: :any, doc: "Sort applied within the group."],
+          limit: [
+            type: :pos_integer,
+            doc: "Results in this group. Defaults to the provider's `:group_limit`."
+          ]
+        ]
+      }
+    end
+
+    defp reference do
+      %Spark.Dsl.Entity{
+        name: :reference,
+        describe: "Parses typed text as an exact reference to one record, which then ranks first.",
+        target: Flicker.Searchable.Reference,
+        args: [:parse],
+        identifier: {:auto, :unique_integer},
+        schema: [
+          parse: [
+            type: {:fun, 1},
+            required: true,
+            doc: "`fn text -> nil | filter end`. The filter is passed to `Ash.Query.do_filter/2`."
+          ]
+        ]
+      }
+    end
+
+    defp scope do
+      %Spark.Dsl.Entity{
+        name: :scope,
+        describe: "Maps a shared scope facet, such as `org:`, to this resource's own attribute or path.",
+        target: Flicker.Searchable.Scope,
+        args: [:key, :path],
+        identifier: :key,
+        schema: [
+          key: [type: :atom, required: true, doc: "The shared facet key, such as `:org`."],
+          path: [
+            type: {:wrap_list, :atom},
+            required: true,
+            doc: "An attribute (`:organisation_id`) or a relationship path ending in one (`[:app, :organisation_id]`)."
+          ]
+        ]
+      }
+    end
+  end
+
+  defmodule Flicker.Searchable do
+    @moduledoc """
+    A Spark DSL extension that makes an Ash resource searchable from a
+    federated `Flicker.Searchable.Provider` such as a ⌘K palette.
+
+        use Ash.Resource, extensions: [Flicker.Searchable]
+
+        searchable do
+          group "Albums"
+          match [:title]
+          label :title
+          sublabel fn album -> "\#{album.track_count} tracks" end
+          href fn album -> "/records/album/\#{album.id}" end
+          reference fn text -> ... end
+          scope :genre, [:artist, :genre_id]
+        end
+
+    Reads always run as the palette's actor, so the resource's own policies decide
+    what each user finds.
+    """
+
+    use Spark.Dsl.Extension, sections: [Flicker.Searchable.Dsl.section()]
+  end
+
+  defmodule Flicker.Searchable.Info do
+    @moduledoc "Reads a resource's `searchable` configuration."
+
+    use Spark.InfoGenerator, extension: Flicker.Searchable, sections: [:searchable]
+
+    @doc "Whether `resource` uses the `Flicker.Searchable` extension."
+    @spec searchable?(module()) :: boolean()
+    def searchable?(resource) do
+      Code.ensure_loaded?(resource) and function_exported?(resource, :spark_dsl_config, 0) and
+        Flicker.Searchable in Spark.extensions(resource)
+    end
+
+    @doc "A `searchable` option, or `default` when it is unset."
+    @spec option(module(), atom(), term()) :: term()
+    def option(resource, key, default \\ nil), do: Spark.Dsl.Extension.get_opt(resource, [:searchable], key, default)
+
+    @doc "The group heading, defaulting to the resource's short name, pluralised."
+    @spec group(module()) :: String.t()
+    def group(resource) do
+      option(resource, :group) || resource |> Module.split() |> List.last() |> Kernel.<>("s")
+    end
+
+    @doc "The `scope` entity for `key`, or `nil` when this resource does not declare one."
+    @spec scope(module(), atom()) :: Flicker.Searchable.Scope.t() | nil
+    def scope(resource, key),
+      do: resource |> searchable() |> Enum.find(&match?(%Flicker.Searchable.Scope{key: ^key}, &1))
+
+    @doc "Every `reference` parser the resource declares."
+    @spec references(module()) :: [Flicker.Searchable.Reference.t()]
+    def references(resource), do: resource |> searchable() |> Enum.filter(&match?(%Flicker.Searchable.Reference{}, &1))
+  end
+end

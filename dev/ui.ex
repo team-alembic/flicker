@@ -21,7 +21,12 @@ defmodule Dev.UI do
        {"/keyboard-activation", "Keyboard activation"}
      ]},
     {"Search", [{"/faceted-search", "Faceted search"}, {"/windowed-search", "Windowed search"}]},
-    {"Palette", [{"/palette", "Palette"}, {"/palette-themed", "Palette — themed"}]},
+    {"Palette",
+     [
+       {"/palette", "Palette"},
+       {"/palette-themed", "Palette — themed"},
+       {"/global-search", "Global search"}
+     ]},
     {"Providers & edge cases", [{"/static-provider", "Static provider"}, {"/edge-states", "Edge states"}]},
     {"Theming", [{"/themes", "Themes"}]},
     {"Integration", [{"/cinder-interop", "Cinder interop"}]}

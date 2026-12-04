@@ -24,6 +24,7 @@ defmodule Flicker.Test.Router do
       live("/facet-search", Flicker.Test.FacetSearchHostLive)
       live("/facet-select", Flicker.Test.FacetSelectHostLive)
       live("/palette-facets", Flicker.Test.PaletteFacetsHostLive)
+      live("/global-search", Flicker.Test.GlobalSearchHostLive)
 
       if Code.ensure_loaded?(Cinder) do
         live("/cinder-interop", Dev.Live.CinderInterop)
