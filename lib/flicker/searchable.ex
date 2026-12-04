@@ -54,6 +54,12 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
             type: :string,
             doc: "The group heading. Defaults to the resource's short name, pluralised."
           ],
+          kind: [
+            type: :string,
+            doc:
+              "The prefix of this resource's result values, unique within a provider. " <>
+                "Defaults to the resource's short name, underscored."
+          ],
           order: [
             type: :integer,
             default: 100,
@@ -85,8 +91,13 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
           search_action: [
             type: :atom,
             doc:
-              "A read action that does its own text matching, given the typed text as its `:query` argument " <>
+              "A read action that does its own text matching, given the typed text as its `query_argument` " <>
                 "(`nil` for no text). Replaces `match` and `read_action` for this resource."
+          ],
+          query_argument: [
+            type: :atom,
+            default: :query,
+            doc: "The argument of `search_action` that receives the typed text."
           ],
           search: [
             type: {:behaviour, Flicker.Searchable.Search},
@@ -174,7 +185,7 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
 
     use Spark.Dsl.Extension,
       sections: [Flicker.Searchable.Dsl.section()],
-      verifiers: [Flicker.Searchable.Verifiers.Tenancy]
+      verifiers: [Flicker.Searchable.Verifiers.Config, Flicker.Searchable.Verifiers.Tenancy]
   end
 
   defmodule Flicker.Searchable.Info do
@@ -195,8 +206,22 @@ if Code.ensure_loaded?(Spark.Dsl.Extension) do
 
     @doc "The group heading, defaulting to the resource's short name, pluralised."
     @spec group(module()) :: String.t()
-    def group(resource) do
-      option(resource, :group) || resource |> Module.split() |> List.last() |> Kernel.<>("s")
+    def group(resource), do: option(resource, :group) || resource |> short_name() |> pluralise()
+
+    @doc "The prefix of the resource's result values, defaulting to its short name, underscored."
+    @spec kind(module()) :: String.t()
+    def kind(resource), do: option(resource, :kind) || resource |> short_name() |> Macro.underscore()
+
+    defp short_name(resource), do: resource |> Module.split() |> List.last()
+
+    @doc false
+    @spec pluralise(String.t()) :: String.t()
+    def pluralise(word) do
+      cond do
+        String.match?(word, ~r/[^aeiou]y\z/) -> String.slice(word, 0..-2//1) <> "ies"
+        String.match?(word, ~r/(s|x|z|ch|sh)\z/) -> word <> "es"
+        true -> word <> "s"
+      end
     end
 
     @doc "The `scope` entity for `key`, or `nil` when this resource does not declare one."

@@ -7,7 +7,7 @@ if Code.ensure_loaded?(Ash) do
       present: [{Dev.Music.Album, group: "Records", icon: "album", href: {__MODULE__, :href, ["/x"]}}]
 
     @impl Flicker.Searchable.Provider
-    def rank(groups, query), do: groups |> super(query) |> Enum.reverse()
+    def rank(groups, query, opts), do: groups |> super(query, opts) |> Enum.reverse()
 
     @impl Flicker.Searchable.Provider
     def to_result(record, group, context),
@@ -118,7 +118,7 @@ if Code.ensure_loaded?(Ash) do
     describe "taking over one provider callback (L2)" do
       alias Flicker.SearchableProviderTest.{ArtistsOnly, Overridden}
 
-      test "an overridden rank/2 and to_result/3 build on the defaults" do
+      test "an overridden rank/3 and to_result/3 build on the defaults" do
         {:ok, results} = Overridden.search(%Query{text: "Casey"}, actor: @actor)
 
         assert results |> Enum.map(& &1.group) |> Enum.dedup() == ["Artists", "Records"]

@@ -47,7 +47,14 @@ if Code.ensure_loaded?(Ash) do
         assert "org:#{ctx.globex.id} #{ctx.word}" |> search(actor([ctx.acme])) == []
 
         query = Query.parse("org:#{ctx.acme.id} org:#{ctx.globex.id} x", Search.facets())
-        jobs = Provider.plan(query, domains: [Tenancy], scopes: [org: []])
+
+        jobs =
+          Provider.plan(query,
+            domains: [Tenancy],
+            scopes: [org: [resource: Tenancy.Org, option_label: :name]],
+            actor: %{org_ids: []}
+          )
+
         assert [%{tenant: nil}] = Enum.filter(jobs, &(&1.resource == Note))
       end
 
@@ -75,7 +82,12 @@ if Code.ensure_loaded?(Ash) do
         tasks = text |> search(both) |> Enum.filter(&(&1.group == "Tasks")) |> titles() |> Enum.sort()
         assert tasks == ["#{ctx.word}-acme", "#{ctx.word}-globex"]
 
-        jobs = Provider.plan(Query.parse(text, Search.facets()), domains: [Tenancy], scopes: [org: []])
+        jobs =
+          Provider.plan(Query.parse(text, Search.facets()),
+            domains: [Tenancy],
+            scopes: [org: [resource: Tenancy.Org, option_label: :name]],
+            actor: %{org_ids: []}
+          )
 
         assert jobs |> Enum.filter(&(&1.resource == Task)) |> Enum.map(& &1.tenant) |> Enum.sort() ==
                  Enum.sort([ctx.acme.id, ctx.globex.id])
@@ -235,7 +247,7 @@ if Code.ensure_loaded?(Ash) do
         end)
 
         assert {:error, %Spark.Error.DslError{message: message}} =
-                 Flicker.Searchable.Verifiers.Tenancy.verify(name.spark_dsl_config())
+                 Flicker.Searchable.Verifiers.Config.verify(name.spark_dsl_config())
 
         assert message =~ "names :app_id, which the search action does not take"
       end
@@ -268,7 +280,7 @@ if Code.ensure_loaded?(Ash) do
         end)
 
         assert {:error, %Spark.Error.DslError{message: message}} =
-                 Flicker.Searchable.Verifiers.Tenancy.verify(name.spark_dsl_config())
+                 Flicker.Searchable.Verifiers.Config.verify(name.spark_dsl_config())
 
         assert message =~ "either search_action or search"
       end
