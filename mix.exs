@@ -288,7 +288,8 @@ defmodule Flicker.MixProject do
         ],
         Features: [
           "guides/faceted-search.md",
-          "guides/command-palette.md"
+          "guides/command-palette.md",
+          "guides/global-search.md"
         ],
         Accessibility: ["guides/accessibility.md"],
         Integrations: ["guides/cinder-integration.md"]

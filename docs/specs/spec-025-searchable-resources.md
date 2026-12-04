@@ -1,7 +1,7 @@
 ---
 status: draft # draft | ready | in-progress | shipped
 date: 2026-12-04
-depends_on: [spec-003, spec-008, spec-012, spec-015, adr-001, adr-004, adr-006]
+depends_on: [spec-003, spec-008, spec-012, spec-015, adr-001, adr-004, adr-006, adr-015]
 ---
 
 # Spec 025: Searchable resources and a declaration-only global search
@@ -19,6 +19,8 @@ The motivating host is an operator console (its ADR-067) that today hand-writes 
 - Backspace in an empty `Flicker.select/1` / `Flicker.palette/1` input removes the last chip, then the last facet pill. A new `remove_last` component event carries it.
 - A committed related-record facet pill shows the record's label, not its id.
 - A related-record facet (`Flicker.Facet` `:related`) accepts `:read_action`.
+- Takeover at every layer ([ADR-015](../adrs/adr-015-searchable-resources-with-layered-takeover.md)): `search_action` per resource, overridable provider callbacks, and provider-side presentation. Section 6.
+- A `guides/global-search.md` guide, with searching across tenants as its own section. Section 7.
 
 ## Non-goals
 
@@ -226,7 +228,54 @@ Counter-arguments:
 2. **A host behaviour plus a Flicker merge helper.** Flicker ships only `Flicker.Providers.Merge` (concurrency, group limit, exact-first ranking, failure isolation) over N child providers. Each kind stays a hand-written `Flicker.Providers.AshResource` config or provider. Least new API. The host still writes the per-kind code and the tenancy rule.
 3. **This spec.**
 
-Ranked: 3, then 1, then 2. 1 is a small addition to 3 (the provider accepts `searchable` entries for resources it names), so 3 does not preclude it.
+Ranked: 3, then 1, then 2. ADR-015 takes 3 and keeps a piece of each other: 1 survives as provider-side presentation (`present:`), and 2's merge helper survives as the public `plan/2`, `run/2`, and `rank/2` building blocks (section 6).
+
+### 6. Taking over from the default
+
+[ADR-015](../adrs/adr-015-searchable-resources-with-layered-takeover.md) decides that a host can replace any one part of the default and keep the rest. The layers, from least to most host code:
+
+- **L0, declarations:** a `searchable` block per resource and one `use Flicker.Searchable.Provider`. This is what the spike implements.
+- **L1, one resource's query:** `search_action :search` names an Ash read action that takes the typed text as its `:query` argument. The provider runs it in place of `match` for that resource, with the same actor, tenant, and scope filters. This is where the host's date parsing and `unnest(parts)` fragment go. `search MyApp.Search.Sessions` names a module implementing `Flicker.Searchable.Search` (`query(ash_query, text, context) :: Ash.Query.t()`) for a match that is not an action.
+- **L2, one provider rule:** the `use` macro defines `resources/1`, `plan/2`, `run/2`, `rank/2`, `to_result/3`, and `facets/0` as overridable callbacks of a `Flicker.Searchable.Provider` behaviour. A host that wants trigram-score ranking overrides `rank/2` alone:
+
+  ```elixir
+  defmodule MyAppWeb.GlobalSearch do
+    use Flicker.Searchable.Provider, otp_app: :my_app, scopes: [...]
+
+    @impl Flicker.Searchable.Provider
+    def rank(groups, query), do: groups |> super(query) |> MyAppWeb.SearchRank.by_score(query)
+  end
+  ```
+
+- **L3, full takeover:** the host writes its own `Flicker.Provider` (ADR-001), and may still call `Flicker.Searchable.Provider.plan/2`, `run/2`, and `rank/2`.
+
+`plan/2` returns `%Flicker.Searchable.Job{resource:, tenant:, action:, filters:}` structs, not tuples, so the job can grow fields without breaking an L2 override.
+
+Presentation can be declared in the provider, keyed by resource, so web concerns stay in the web layer:
+
+```elixir
+use Flicker.Searchable.Provider,
+  otp_app: :my_app,
+  present: [
+    {MyApp.Acceptance.ChangeRequest, icon: "pencil-ruler", href: {MyAppWeb.AcceptancePaths, :change_request_href, []}}
+  ]
+```
+
+A provider-side value wins over the resource's. The spike implements none of section 6.
+
+### 7. Documentation
+
+A new `guides/global-search.md`, listed under Features in `mix.exs`, ships with the feature. The DSL is not done without it. Outline:
+
+1. Marking a resource searchable: the `searchable` block, option by option.
+2. Declaring the provider and adding the palette, with `default_facets` from the current page.
+3. Exact references: writing a `reference` parser, and how ranking treats it.
+4. Scope facets: declaring one on the provider and mapping it on each resource.
+5. Searching across tenants. The decision table from ADR-015; a worked tenant-less search action with the policy that replaces tenant isolation; the two leak mistakes (a policy that relied on the tenant, and a custom L1 query that drops the scope filter); what the compile-time verifier reports; and a test a host copies to prove an actor in one tenant cannot find another tenant's record.
+6. Taking over: L1 to L3 with one example each.
+7. Performance: reads per keystroke, `:group_limit`, `:max_concurrency`, the indexes a scope filter wants, and when to move matching into an L1 action.
+
+The spike branch carries a first draft of sections 1, 2, 4, and 5.
 
 ## Acceptance criteria
 
@@ -257,4 +306,4 @@ Spike coverage is marked ✓.
 - `Task.async_stream/3` does not carry Ash's process context (`Ash.ProcessHelpers.get_context_for_transfer/1`) into the tasks. Use `Ash.ProcessHelpers.async/2`, or read sequentially when `:max_concurrency` is 1? Ecto's SQL sandbox follows `$callers`, so tests work either way.
 - Reference collisions across apps: `CR-1` exists in every app. With no `app:` pill an exact reference can return one record per app. Should the group show the app in the sublabel by default, or should `reference` take a `scope_required: [:app]` option?
 - A resource that does not declare an active scope is dropped. People (members) carry `organisation_id` but no `app_id`, so `app:x` hides every person. Is a per-scope `missing: :include` worth its complexity?
-- This spec needs an ADR for "Flicker ships a Spark extension" before `ready`: it is Flicker's first DSL, and it makes `spark` a direct optional dependency rather than a transitive one of `ash`.
+- Should the Spark verifier for an unsearchable tenant-enforced resource be a warning or a compile error? A host might want a resource searchable only when `org:` is pinned.
