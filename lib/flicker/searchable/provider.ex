@@ -137,13 +137,11 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
 
     @doc false
     defmacro __using__(config) do
-      validate_config!(config)
-
       quote do
         @behaviour Flicker.Provider
         @behaviour Flicker.Searchable.Provider
 
-        @flicker_searchable_config unquote(config)
+        @flicker_searchable_config Flicker.Searchable.Provider.validate_config!(unquote(config))
 
         @doc "Searches every searchable resource. See `Flicker.Searchable.Provider`."
         @impl Flicker.Provider
@@ -180,36 +178,55 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Spark.Dsl.Extension) do
       end
     end
 
+    # Runs in the using module's body, so options built by a function call are
+    # checked with their values.
     @doc false
-    @spec validate_config!(term()) :: :ok
-    def validate_config!(config) when is_list(config) do
-      if Keyword.keyword?(config) do
-        reject_unknown!(Keyword.keys(config), @options, "option")
-
-        for {key, scope} <- Keyword.get(config, :scopes, []), Keyword.keyword?(scope) do
-          reject_unknown!(Keyword.keys(scope), @scope_options, "option in scope #{inspect(key)}")
-        end
-
-        for {resource, overrides} <- Keyword.get(config, :present, []) do
-          if !Keyword.keyword?(overrides),
-            do:
-              raise(
-                ArgumentError,
-                "Flicker.Searchable.Provider :present expects {resource, keyword} pairs"
-              )
-
-          reject_unknown!(
-            Keyword.keys(overrides),
-            @presentation,
-            "key in :present for #{Macro.to_string(resource)}"
+    @spec validate_config!(keyword()) :: keyword()
+    def validate_config!(config) do
+      if !Keyword.keyword?(config),
+        do:
+          raise(
+            ArgumentError,
+            "Flicker.Searchable.Provider expects a keyword list, got: #{inspect(config)}"
           )
+
+      reject_unknown!(Keyword.keys(config), @options, "option")
+
+      for {key, scope} <- Keyword.get(config, :scopes, []) do
+        if !Keyword.keyword?(scope),
+          do:
+            raise(
+              ArgumentError,
+              "Flicker.Searchable.Provider scope #{inspect(key)} expects a keyword list"
+            )
+
+        reject_unknown!(Keyword.keys(scope), @scope_options, "option in scope #{inspect(key)}")
+      end
+
+      for entry <- Keyword.get(config, :present, []) do
+        case entry do
+          {resource, overrides} when is_atom(resource) and is_list(overrides) ->
+            if !Keyword.keyword?(overrides),
+              do:
+                raise(
+                  ArgumentError,
+                  "Flicker.Searchable.Provider :present expects {resource, keyword} pairs"
+                )
+
+            reject_unknown!(
+              Keyword.keys(overrides),
+              @presentation,
+              "key in :present for #{inspect(resource)}"
+            )
+
+          other ->
+            raise ArgumentError,
+                  "Flicker.Searchable.Provider :present expects {resource, keyword} pairs, got: #{inspect(other)}"
         end
       end
 
-      :ok
+      config
     end
-
-    def validate_config!(_config), do: :ok
 
     defp reject_unknown!(keys, known, what) do
       case keys -- known do

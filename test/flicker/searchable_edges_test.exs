@@ -218,6 +218,33 @@ if Code.ensure_loaded?(Ash) do
         end
       end
 
+      test "scopes built by a function call are accepted, and checked with their values" do
+        Code.compile_quoted(
+          quote do
+            defmodule Flicker.SearchableEdgesTest.CalledScopes do
+              use Flicker.Searchable.Provider,
+                domains: [Flicker.Test.SearchEdges],
+                scopes: Flicker.SearchableEdgesTest.scopes(:label),
+                group_limit: 5
+            end
+          end
+        )
+
+        assert [%{key: :org}] = Flicker.SearchableEdgesTest.CalledScopes.facets()
+
+        assert_raise ArgumentError, ~r/unknown option in scope :org: \[:lable\]/, fn ->
+          Code.compile_quoted(
+            quote do
+              defmodule Flicker.SearchableEdgesTest.BadCalledScopes do
+                use Flicker.Searchable.Provider,
+                  domains: [Flicker.Test.SearchEdges],
+                  scopes: Flicker.SearchableEdgesTest.scopes(:lable)
+              end
+            end
+          )
+        end
+      end
+
       test "rank/3 receives the provider's options" do
         assert [] == Provider.rank([], Query.parse("", []), group_limit: 1)
       end
@@ -230,6 +257,8 @@ if Code.ensure_loaded?(Ash) do
       assert Info.pluralise("Day") == "Days"
       assert Info.pluralise("Album") == "Albums"
     end
+
+    def scopes(label_key), do: [org: [{label_key, "Org"}, resource: Tenancy.Org, search: [:name], option_label: :name]]
 
     defp plan_opts, do: [domains: [Tenancy], scopes: [org: [resource: Tenancy.Org, option_label: :name]], actor: nil]
 
