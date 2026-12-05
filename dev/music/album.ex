@@ -6,7 +6,8 @@ defmodule Dev.Music.Album do
 
   use Ash.Resource,
     domain: Dev.Music,
-    data_layer: Ash.DataLayer.Ets
+    data_layer: Ash.DataLayer.Ets,
+    extensions: [Flicker.Searchable]
 
   # Shared (non-private) table — see `Dev.Music.Artist`'s `ets` block for
   # why `private?: true` breaks `start_async`-driven searches in a real
@@ -53,5 +54,17 @@ defmodule Dev.Music.Album do
       primary?(true)
       accept([:title, :release_date, :track_count, :explicit?, :artist_id])
     end
+  end
+
+  searchable do
+    group("Albums")
+    order(10)
+    icon("disc")
+    match([:title])
+    label(:title)
+    sublabel(fn album -> "#{album.track_count} tracks" end)
+    sort(title: :asc)
+    href(fn album -> "/records/album/#{album.id}" end)
+    scope(:genre, [:artist, :genre_id])
   end
 end

@@ -25,6 +25,7 @@ defmodule Dev.Router do
     live("/keyboard-activation", Dev.Live.KeyboardActivation)
     live("/faceted-search", Dev.Live.FacetedSearch)
     live("/palette", Dev.Live.Palette)
+    live("/global-search", Dev.Live.GlobalSearch)
     live("/palette-themed", Dev.Live.PaletteThemed)
     live("/cinder-interop", Dev.Live.CinderInterop)
     live("/windowed-search", Dev.Live.WindowedSearch)

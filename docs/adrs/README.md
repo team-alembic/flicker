@@ -21,3 +21,4 @@ number sequentially.
 | [012](./adr-012-parse-reports-invalid-facet-tokens.md) | `Query.parse/2` reports a known facet's uncastable value as invalid instead of degrading it to free text | proposed |
 | [013](./adr-013-canonical-tokens-localised-display.md) | Facet tokens are locale-invariant; localisation is a display/input layer via optional `localize` | proposed |
 | [014](./adr-014-facet-counts-are-provider-computed-and-actor-scoped.md) | Facet counts are provider-computed, actor-scoped, drill-down-correct, and opt-in | proposed |
+| [015](./adr-015-searchable-resources-with-layered-takeover.md) | A `searchable` resource DSL and federated provider, each layer replaceable by the host; one tenancy rule | proposed |

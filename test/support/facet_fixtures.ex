@@ -38,6 +38,10 @@ if Code.ensure_loaded?(Ash) do
     actions do
       defaults([:read])
 
+      read :unlabelled do
+        filter(expr(is_nil(label)))
+      end
+
       create :create do
         primary?(true)
         accept([:name, :label])

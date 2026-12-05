@@ -24,14 +24,26 @@ if Code.ensure_loaded?(Ash) do
         |> assign(:actor, actor)
         |> assign(:selected_result, :none)
         |> assign(:facet_trigger, facet_trigger)
+        |> assign(:multiple, Map.get(session, "multiple", false))
+        |> assign(:default_facets, Map.get(session, "default_facets", []))
 
       {:ok, socket}
     end
 
     @impl true
+    def handle_info({:set_default_facets, default_facets}, socket) do
+      {:noreply, assign(socket, :default_facets, default_facets)}
+    end
+
     def handle_info({:artist_selected, result}, socket) do
       {:noreply, assign(socket, :selected_result, result)}
     end
+
+    defp selection_text(nil), do: "cleared"
+
+    defp selection_text(results) when is_list(results), do: Enum.map_join(results, ", ", & &1.label)
+
+    defp selection_text(result), do: result.label
 
     @impl true
     def render(assigns) do
@@ -44,10 +56,12 @@ if Code.ensure_loaded?(Ash) do
         option_label={:name}
         facets={[:status, :genre, :verified?]}
         facet_trigger={@facet_trigger}
+        multiple={@multiple}
+        default_facets={@default_facets}
         on_select={:artist_selected}
       />
       <p :if={@selected_result != :none} id="selection">
-        {if @selected_result, do: @selected_result.label, else: "cleared"}
+        {selection_text(@selected_result)}
       </p>
       """
     end
