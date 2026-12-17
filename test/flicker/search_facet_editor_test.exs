@@ -34,6 +34,25 @@ if Code.ensure_loaded?(Ash) do
       session
     end
 
+    defp open_formed_on_editor(session) do
+      session.view
+      |> LiveViewTest.element("#artist-search")
+      |> LiveViewTest.render_hook("select_suggestion", %{"insert" => "formed_on:"})
+
+      LiveViewTest.render_async(session.view, 2_000)
+      session
+    end
+
+    defp month_label(date), do: Flicker.Facet.Format.value_label(nil, Date.beginning_of_month(date))
+
+    defp click_month(session, label) do
+      session.view
+      |> LiveViewTest.element("#artist-search-input-facet-editor [aria-label='#{label}']")
+      |> LiveViewTest.render_click()
+
+      session
+    end
+
     describe "opening" do
       test "choosing a facet key opens that facet's editor as a dialog" do
         session = visit_search() |> type("stat") |> open_status_editor()
@@ -149,6 +168,29 @@ if Code.ensure_loaded?(Ash) do
         session = visit_search() |> type("stat") |> open_status_editor()
 
         assert_has(session, "#artist-search-announcer", text: "Status editor, dialog")
+      end
+    end
+
+    describe "a single-date calendar" do
+      test "offers both previous and next month" do
+        session = visit_search() |> type("formed") |> open_formed_on_editor()
+
+        assert_has(session, "[aria-label='Previous month']")
+        assert_has(session, "[aria-label='Next month']")
+      end
+
+      test "month navigation moves the visible month" do
+        today = Date.utc_today()
+        next = Date.add(Date.end_of_month(today), 1)
+        session = visit_search() |> type("formed") |> open_formed_on_editor()
+
+        assert_has(session, "#artist-search-input-facet-editor", text: month_label(today))
+
+        click_month(session, "Next month")
+        assert_has(session, "#artist-search-input-facet-editor", text: month_label(next))
+
+        click_month(session, "Previous month")
+        assert_has(session, "#artist-search-input-facet-editor", text: month_label(today))
       end
     end
 

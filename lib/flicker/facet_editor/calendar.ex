@@ -265,7 +265,7 @@ defmodule Flicker.FacetEditor.Calendar do
       <div :for={{month, position} <- @month_grids} class={@theme.calendar}>
         <div class={@theme.calendar_nav}>
           <button
-            :if={position == :first}
+            :if={position in [:first, :only]}
             type="button"
             class={@theme.calendar_nav_button}
             aria-label={@labels.previous_month}
@@ -278,7 +278,7 @@ defmodule Flicker.FacetEditor.Calendar do
           </button>
           <span class={@theme.calendar_month_label}>{Format.value_label(@facet, month)}</span>
           <button
-            :if={position == :last}
+            :if={position in [:last, :only]}
             type="button"
             class={@theme.calendar_nav_button}
             aria-label={@labels.next_month}
