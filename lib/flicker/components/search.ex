@@ -1088,7 +1088,7 @@ defmodule Flicker.Components.Search do
       |> assign(:sr_only_style, @sr_only_style)
       |> assign(
         :show_suggestions,
-        assigns.open and assigns.context != :text and
+        assigns.open and is_nil(assigns.facet_editor) and assigns.context != :text and
           not free_text_key?(assigns.context, assigns.suggestions)
       )
       |> assign(:pills, build_pills(assigns.committed, assigns.facets))

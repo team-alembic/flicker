@@ -117,6 +117,31 @@ if Code.ensure_loaded?(Ash) do
       end
     end
 
+    describe "the suggestion list while an editor is open" do
+      test "is not rendered, and the input reports collapsed" do
+        session = visit_search() |> type("stat") |> open_status_editor()
+
+        assert_has(session, "#artist-search-input-facet-editor")
+        refute_has(session, "#artist-search-listbox")
+        assert_has(session, "#artist-search-input[aria-expanded='false']")
+      end
+
+      test "aria-expanded matches the listbox after the editor is cancelled" do
+        session = visit_search() |> type("stat") |> open_status_editor()
+
+        session.view
+        |> LiveViewTest.element("#artist-search")
+        |> LiveViewTest.render_hook("facet_editor_cancel", %{})
+
+        LiveViewTest.render_async(session.view, 2_000)
+
+        refute_has(session, "#artist-search-input-facet-editor")
+
+        expanded = if LiveViewTest.has_element?(session.view, "#artist-search-listbox"), do: "true", else: "false"
+        assert_has(session, "#artist-search-input[aria-expanded='#{expanded}']")
+      end
+    end
+
     describe "cancelling" do
       test "closes the pop-out and dispatches nothing" do
         session = visit_search() |> type("stat") |> open_status_editor()
