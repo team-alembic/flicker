@@ -1571,6 +1571,10 @@ defmodule Flicker.Components.Search do
               option.setAttribute("aria-selected", active ? "true" : "false")
               activeClasses.forEach(cls => option.classList.toggle(cls, active))
             })
+            const input = this.inputEl()
+            const activeOption = this.options()[this.activeIndex]
+            if (activeOption) input?.setAttribute("aria-activedescendant", activeOption.id)
+            else input?.removeAttribute("aria-activedescendant")
           }
         }
       </script>

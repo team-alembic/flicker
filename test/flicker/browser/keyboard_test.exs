@@ -26,9 +26,9 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Wallaby) do
       Process.get(:flicker_js_value)
     end
 
-    defp active_descendant(session) do
+    defp active_descendant(session, input_id \\ "artist-form-select-input") do
       js_value(session, """
-      var el = document.getElementById('artist-form-select-input')
+      var el = document.getElementById('#{input_id}')
       return el ? el.getAttribute('aria-activedescendant') : null
       """)
     end
@@ -110,6 +110,30 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Wallaby) do
       assert active_descendant(session) == first_id
       # Highlight moves via aria-activedescendant, never DOM focus.
       assert active_element_identity(session) == "artist-form-select-input"
+    end
+
+    feature "spec-007: the search combobox's aria-activedescendant tracks the highlighted suggestion",
+            %{session: session} do
+      input = css("#artist-search-input")
+      options = css("#artist-search-listbox [role='option']", count: :any)
+
+      session = session |> visit("/faceted-search") |> click(input)
+      found = find(session, options)
+      assert length(found) >= 2
+
+      refute active_descendant(session, "artist-search-input")
+
+      session = send_keys(session, [:down_arrow])
+      assert active_descendant(session, "artist-search-input") == Wallaby.Element.attr(Enum.at(found, 0), "id")
+      assert active_element_identity(session) == "artist-search-input"
+
+      session = send_keys(session, [:down_arrow])
+      assert active_descendant(session, "artist-search-input") == Wallaby.Element.attr(Enum.at(found, 1), "id")
+      assert active_element_identity(session) == "artist-search-input"
+
+      session = send_keys(session, [:escape])
+      assert_has(session, css("#artist-search-input[aria-expanded='false']"))
+      refute active_descendant(session, "artist-search-input")
     end
 
     # | open | Enter | select the active option, close, focus stays in
