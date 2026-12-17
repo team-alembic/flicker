@@ -136,6 +136,45 @@ if Code.ensure_loaded?(Ash) and Code.ensure_loaded?(Wallaby) do
       refute active_descendant(session, "artist-search-input")
     end
 
+    feature "spec-007: after choosing an option in a rich single-select, focus lands on the change-selection button",
+            %{session: session} do
+      session = visit(session, "/single-select")
+      wait_for_connected(session)
+
+      session = click(session, css("#artist-rich-select-input"))
+      assert_has(session, css("#artist-rich-select-listbox [role='option']", minimum: 1))
+
+      session = session |> send_keys([:down_arrow]) |> send_keys([:enter])
+
+      assert_has(session, css("#artist-rich-select-change-selection"))
+      assert active_element_identity(session) == "artist-rich-select-change-selection"
+
+      session = send_keys(session, [:enter])
+
+      assert_has(session, css("#artist-rich-select-input[aria-expanded='true']"))
+      assert active_element_identity(session) == "artist-rich-select-input"
+    end
+
+    feature "spec-007: Escape from a rich single-select with a value returns focus to the change-selection button",
+            %{session: session} do
+      session = visit(session, "/single-select")
+      wait_for_connected(session)
+
+      session = click(session, css("#artist-rich-select-input"))
+      assert_has(session, css("#artist-rich-select-listbox [role='option']", minimum: 1))
+
+      session = session |> send_keys([:down_arrow]) |> send_keys([:enter])
+      assert_has(session, css("#artist-rich-select-change-selection"))
+
+      session = send_keys(session, [:enter])
+      assert_has(session, css("#artist-rich-select-input[aria-expanded='true']"))
+
+      session = send_keys(session, [:escape])
+
+      assert_has(session, css("#artist-rich-select-change-selection"))
+      assert active_element_identity(session) == "artist-rich-select-change-selection"
+    end
+
     # | open | Enter | select the active option, close, focus stays in
     # input; never submits the surrounding form while open |
     feature "spec-001: Enter selects the highlighted option and never submits the surrounding form",
