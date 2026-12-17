@@ -43,6 +43,15 @@ if Code.ensure_loaded?(Ash) do
       session
     end
 
+    defp open_play_count_editor(session) do
+      session.view
+      |> LiveViewTest.element("#artist-search")
+      |> LiveViewTest.render_hook("select_suggestion", %{"insert" => "play_count:"})
+
+      LiveViewTest.render_async(session.view, 2_000)
+      session
+    end
+
     defp month_label(date), do: Flicker.Facet.Format.value_label(nil, Date.beginning_of_month(date))
 
     defp click_month(session, label) do
@@ -142,6 +151,69 @@ if Code.ensure_loaded?(Ash) do
       end
     end
 
+    describe "the dial editor commits" do
+      test "has a Done button, disabled while both ends are blank" do
+        session = visit_search() |> type("play") |> open_play_count_editor()
+
+        assert_has(session, "#artist-search-input-facet-editor button[type='submit'][disabled]", text: "Done")
+      end
+
+      test "Done commits the typed range, closes the editor, and dispatches once" do
+        session = visit_search() |> type("play") |> open_play_count_editor()
+
+        session.view
+        |> LiveViewTest.element("#artist-search-input-facet-editor form")
+        |> LiveViewTest.render_change(%{"from" => "10", "to" => "50"})
+
+        refute_has(session, "#last-filter", text: "play_count")
+        assert_has(session, "#artist-search-input-facet-editor button[type='submit']:not([disabled])")
+
+        session.view
+        |> LiveViewTest.element("#artist-search-input-facet-editor form")
+        |> LiveViewTest.render_submit(%{"from" => "10", "to" => "50"})
+
+        LiveViewTest.render_async(session.view, 2_000)
+
+        refute_has(session, "#artist-search-input-facet-editor")
+        assert_has(session, "[role='listitem']", text: "Play count")
+        assert_has(session, "#last-filter", text: "play_count")
+      end
+
+      test "submitting with only `from` filled commits an open-ended range" do
+        session = visit_search() |> type("play") |> open_play_count_editor()
+
+        session.view
+        |> LiveViewTest.element("#artist-search-input-facet-editor form")
+        |> LiveViewTest.render_submit(%{"from" => "100", "to" => ""})
+
+        LiveViewTest.render_async(session.view, 2_000)
+
+        refute_has(session, "#artist-search-input-facet-editor")
+        assert_has(session, "#last-filter", text: "play_count")
+      end
+
+      test "submitting with both ends blank keeps the editor open" do
+        session = visit_search() |> type("play") |> open_play_count_editor()
+
+        session.view
+        |> LiveViewTest.element("#artist-search-input-facet-editor form")
+        |> LiveViewTest.render_submit(%{"from" => "", "to" => ""})
+
+        assert_has(session, "#artist-search-input-facet-editor")
+        refute_has(session, "[role='listitem']")
+      end
+
+      test "submitting an unparsable value keeps the editor open" do
+        session = visit_search() |> type("play") |> open_play_count_editor()
+
+        session.view
+        |> LiveViewTest.element("#artist-search-input-facet-editor form")
+        |> LiveViewTest.render_submit(%{"from" => "abc", "to" => ""})
+
+        assert_has(session, "#artist-search-input-facet-editor")
+      end
+    end
+
     describe "cancelling" do
       test "closes the pop-out and dispatches nothing" do
         session = visit_search() |> type("stat") |> open_status_editor()
@@ -163,6 +235,14 @@ if Code.ensure_loaded?(Ash) do
 
         refute_has(session, "#artist-search-input-facet-editor")
         assert_has(session, "[role='listitem']", text: "Active")
+      end
+    end
+
+    describe "a committed range" do
+      test "typing a range token commits it without crashing the input rebuild" do
+        session = visit_search() |> type("play_count:10..50 ")
+
+        assert_has(session, "[role='listitem']", text: "Play count")
       end
     end
 

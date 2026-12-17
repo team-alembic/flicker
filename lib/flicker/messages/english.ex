@@ -67,6 +67,9 @@ defmodule Flicker.Messages.English do
       a single-select selection is made, naming the selected item.
     * `:clear_selection` — visible text and `aria-label` for the button that
       clears the current selection.
+    * `:change_selection` — %{label: name} — `aria-label` for the button that
+      re-opens a single-select showing a rich selection; leads with the
+      selected value's name.
     * `:selected_items` — `aria-label` for the multi-select chip list.
     * `:remove_chip` — %{label: name} — `aria-label` for a chip's remove
       button, naming the chip it removes.
@@ -191,6 +194,7 @@ defmodule Flicker.Messages.English do
   def message(:results_count, %{count: count}), do: "#{count} results available"
   def message(:item_selected, %{label: label}), do: "#{label} selected"
   def message(:clear_selection, _bindings), do: "Clear selection"
+  def message(:change_selection, %{label: label}), do: "#{label}, change selection"
   def message(:change_selection, _bindings), do: "Change selection"
   def message(:selected_items, _bindings), do: "Selected items"
   def message(:remove_chip, %{label: label}), do: "Remove #{label}"

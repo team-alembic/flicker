@@ -119,6 +119,17 @@ defmodule Flicker.Test.HostLive do
     """
   end
 
+  def render(%{mode: "rich"} = assigns) do
+    ~H"""
+    <Flicker.select id="picker" source={@provider} on_select={:client_selected}>
+      <:option :let={result}>
+        <span>{result.label}</span>
+        <span>{result.sublabel}</span>
+      </:option>
+    </Flicker.select>
+    """
+  end
+
   def render(%{mode: "neither"} = assigns) do
     ~H"""
     <Flicker.select id="picker" source={@provider} />

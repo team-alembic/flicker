@@ -67,7 +67,8 @@ defmodule Dev.Live.FacetedSearch do
           # a facet value can declare a colour, shown as a dot on its pill
           {:status, value_colors: %{active: "#16a34a", inactive: "#9ca3af"}},
           :tier,
-          :monthly_listeners,
+          # bounds give a numeric range facet its slider
+          {:monthly_listeners, type: :number_range, bounds: %{min: 0, max: 1_000_000, step: 1000}},
           {:after, attribute: :formed_on, op: :>=}
         ]}
         on_change={:artist_query_changed}
@@ -123,7 +124,7 @@ defmodule Dev.Live.FacetedSearch do
             facets={[
               {:status, value_colors: %{active: "#16a34a", inactive: "#9ca3af", on_hiatus: "#f59e0b"}},
               {:tier, value_colors: %{emerging: "#64748b", established: "#4f46e5", legendary: "#d97706"}},
-              :monthly_listeners,
+              {:monthly_listeners, type: :number_range, bounds: %{min: 0, max: 1_000_000, step: 1000}},
               {:after, attribute: :formed_on, op: :>=}
             ]}
             on_change={:artist_query_changed}

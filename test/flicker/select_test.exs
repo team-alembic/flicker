@@ -26,6 +26,21 @@ defmodule Flicker.SelectTest do
     end
   end
 
+  describe "rich single display" do
+    test "the change-selection button is named after the selected value", %{conn: conn} do
+      session =
+        conn
+        |> visit_mode(%{"mode" => "rich"})
+        |> type_search("picker-input", "cas")
+        |> click_button("Casey Cassidy")
+
+      assert_has(
+        session,
+        "button#picker-change-selection[aria-label='Casey Cassidy, change selection'][aria-haspopup='listbox']"
+      )
+    end
+  end
+
   describe "form-field mode" do
     test "optionally notifies the host when a selection changes", %{conn: conn} do
       session =
