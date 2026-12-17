@@ -227,6 +227,16 @@ defmodule Flicker.Components.Search do
     end
   end
 
+  def handle_event("facet_editor_submit", params, socket) do
+    with %{facet: facet, editor: editor} <- socket.assigns.facet_editor,
+         token when is_binary(token) <- endpoints_token(facet, params),
+         {:ok, value} <- editor.parse(token, facet) do
+      commit_editor_value(socket, facet, editor, value)
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("remove_facet", %{"index" => index}, socket) do
     committed = List.delete_at(socket.assigns.committed, String.to_integer(index))
 
@@ -831,12 +841,12 @@ defmodule Flicker.Components.Search do
     %Query{
       text: buffer_query.text,
       facets: committed ++ buffer_query.facets,
-      input: build_input(committed, socket.assigns.text)
+      input: build_input(committed, socket.assigns.text, facets)
     }
   end
 
-  defp build_input(committed, buffer) do
-    [Enum.map_join(committed, " ", &canonical_token/1), buffer]
+  defp build_input(committed, buffer, facets) do
+    [Enum.map_join(committed, " ", &canonical_token(&1, facets)), buffer]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join(" ")
   end
@@ -870,7 +880,12 @@ defmodule Flicker.Components.Search do
     end
   end
 
-  defp canonical_token({key, op, value}), do: "#{key}#{op_token(op)}#{value_token(value)}"
+  defp canonical_token({key, op, %Flicker.Facet.Range{} = range}, facets) do
+    facet = Enum.find(facets, &(&1.key == key))
+    "#{key}#{op_token(op)}#{Flicker.FacetEditor.for_facet(facet).serialise(range, facet)}"
+  end
+
+  defp canonical_token({key, op, value}, _facets), do: "#{key}#{op_token(op)}#{value_token(value)}"
 
   defp op_token(:neq), do: "!="
   defp op_token(:gt), do: ">"
@@ -1380,6 +1395,13 @@ defmodule Flicker.Components.Search do
             this.activeIndex = -1
             this.onKeydown = e => this.handleKeydown(e)
             this.el.addEventListener("keydown", this.onKeydown)
+            this.onPointerdown = e => this.handlePointerdown(e)
+            this.onPointermove = e => this.handlePointermove(e)
+            this.onPointerend = e => this.handlePointerend(e)
+            this.el.addEventListener("pointerdown", this.onPointerdown)
+            this.el.addEventListener("pointermove", this.onPointermove)
+            this.el.addEventListener("pointerup", this.onPointerend)
+            this.el.addEventListener("pointercancel", this.onPointerend)
             this.attachCursorReporting()
           },
           updated() {
@@ -1407,6 +1429,10 @@ defmodule Flicker.Components.Search do
           },
           destroyed() {
             this.el.removeEventListener("keydown", this.onKeydown)
+            this.el.removeEventListener("pointerdown", this.onPointerdown)
+            this.el.removeEventListener("pointermove", this.onPointermove)
+            this.el.removeEventListener("pointerup", this.onPointerend)
+            this.el.removeEventListener("pointercancel", this.onPointerend)
             this.detachCursorReporting()
           },
           // Real cursor-position reporting (Spec 003's cursor-tracking
@@ -1472,6 +1498,9 @@ defmodule Flicker.Components.Search do
             return this.el.querySelector('[role="dialog"]')
           },
           handleEditorKeydown(e, editor) {
+            const thumb = document.activeElement.closest("[data-flicker-dial-thumb]")
+            if (thumb && this.handleThumbKeydown(e, thumb, editor)) return
+
             const days = [...editor.querySelectorAll('[role="gridcell"]:not([disabled])')]
             const focused = document.activeElement
             const index = days.indexOf(focused)
@@ -1515,6 +1544,119 @@ defmodule Flicker.Components.Search do
                 last.focus()
               }
             }
+          },
+          // WAI-ARIA slider keys for a dial thumb. Returns true when the key
+          // was handled. The value goes through `setThumbValue`, shared with
+          // pointer dragging.
+          handleThumbKeydown(e, thumb, editor) {
+            if (e.ctrlKey || e.metaKey || e.altKey) return false
+            const side = thumb.dataset.flickerDialThumb
+            const min = Number(thumb.getAttribute("aria-valuemin"))
+            const max = Number(thumb.getAttribute("aria-valuemax"))
+            const step = Number(thumb.dataset.step) || 1
+            const now = thumb.getAttribute("aria-valuenow")
+            const delta = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[e.key]
+
+            let value
+            if (e.key === "Home") value = min
+            else if (e.key === "End") value = max
+            else if (delta !== undefined) value = (now === null ? (side === "from" ? min : max) : Number(now)) + delta * step
+            else return false
+
+            e.preventDefault()
+            this.setThumbValue(thumb, value, editor)
+            return true
+          },
+          // Clamps to the bounds and the other thumb, rounds to the step's
+          // decimals, and pushes the same `facet_editor_input` event the text
+          // inputs do. A running drag compares against what it last sent,
+          // since the DOM lags the server.
+          setThumbValue(thumb, value, editor) {
+            const side = thumb.dataset.flickerDialThumb
+            const other = editor.querySelector(`[data-flicker-dial-thumb="${side === "from" ? "to" : "from"}"]`)
+            const min = Number(thumb.getAttribute("aria-valuemin"))
+            const max = Number(thumb.getAttribute("aria-valuemax"))
+            const step = Number(thumb.dataset.step) || 1
+            const now = this.drag && this.drag.sent !== undefined ? this.drag.sent : thumb.getAttribute("aria-valuenow")
+            const otherNow = other && other.getAttribute("aria-valuenow")
+
+            value = Math.min(Math.max(value, min), max)
+            if (otherNow !== null) value = side === "from" ? Math.min(value, Number(otherNow)) : Math.max(value, Number(otherNow))
+            const decimals = Math.max(...[step, min].map((n) => (String(n).split(".")[1] || "").length))
+            value = Number(value.toFixed(decimals))
+            if (String(value) === now) return
+
+            if (this.drag) this.drag.sent = String(value)
+            const payload = side === "from" ? { from: String(value), to: otherNow || "" } : { from: otherNow || "", to: String(value) }
+            this.pushEventTo(this.el, "facet_editor_input", payload)
+          },
+          dialOf(editor) {
+            const thumb = editor.querySelector("[data-flicker-dial-thumb]")
+            return thumb && thumb.parentElement
+          },
+          thumbValueAt(thumb, dial, clientX) {
+            const rect = dial.getBoundingClientRect()
+            const min = Number(thumb.getAttribute("aria-valuemin"))
+            const max = Number(thumb.getAttribute("aria-valuemax"))
+            const step = Number(thumb.dataset.step) || 1
+            const fraction = rect.width > 0 ? Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1) : 0
+            return min + Math.round((fraction * (max - min)) / step) * step
+          },
+          handlePointerdown(e) {
+            if (e.pointerType === "mouse" && e.button !== 0) return
+            const editor = this.facetEditor()
+            const dial = editor && this.dialOf(editor)
+            if (!dial || !dial.contains(e.target)) return
+
+            let thumb = e.target.closest("[data-flicker-dial-thumb]")
+            if (!thumb) {
+              const thumbs = ["from", "to"].map((side) => editor.querySelector(`[data-flicker-dial-thumb="${side}"]`))
+              const value = this.thumbValueAt(thumbs[0], dial, e.clientX)
+              const [from, to] = thumbs.map((t, i) => {
+                const now = t.getAttribute("aria-valuenow")
+                return now === null ? Number(t.getAttribute(i === 0 ? "aria-valuemin" : "aria-valuemax")) : Number(now)
+              })
+              thumb = value > to || Math.abs(value - to) < Math.abs(value - from) ? thumbs[1] : thumbs[0]
+            }
+
+            e.preventDefault()
+            thumb.focus()
+            try {
+              dial.setPointerCapture(e.pointerId)
+            } catch (_) {}
+            this.drag = { side: thumb.dataset.flickerDialThumb, pointerId: e.pointerId, dial, lastPush: 0, timer: null }
+            if (!e.target.closest("[data-flicker-dial-thumb]")) {
+              this.drag.moved = true
+              this.dragTo(e.clientX)
+            }
+          },
+          handlePointermove(e) {
+            if (!this.drag || e.pointerId !== this.drag.pointerId) return
+            this.drag.clientX = e.clientX
+            this.drag.moved = true
+            const wait = this.drag.lastPush + 50 - Date.now()
+            if (wait <= 0) this.dragTo(e.clientX)
+            else if (!this.drag.timer) this.drag.timer = setTimeout(() => this.dragTo(this.drag.clientX), wait)
+          },
+          handlePointerend(e) {
+            if (!this.drag || e.pointerId !== this.drag.pointerId) return
+            clearTimeout(this.drag.timer)
+            if (e.type === "pointerup") this.drag.clientX = e.clientX
+            if (this.drag.moved) this.dragTo(this.drag.clientX)
+            try {
+              this.drag.dial.releasePointerCapture(e.pointerId)
+            } catch (_) {}
+            this.drag = null
+          },
+          dragTo(clientX) {
+            const editor = this.facetEditor()
+            const drag = this.drag
+            drag.timer = null
+            drag.clientX = clientX
+            const thumb = editor && editor.querySelector(`[data-flicker-dial-thumb="${drag.side}"]`)
+            if (!thumb) return
+            drag.lastPush = Date.now()
+            this.setThumbValue(thumb, this.thumbValueAt(thumb, this.dialOf(editor), clientX), editor)
           },
           handleKeydown(e) {
             // The editor takes over entirely while it is open.

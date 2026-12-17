@@ -169,7 +169,7 @@ defmodule Flicker.FacetEditor.Dial do
     <div class={@theme.facet_editor_body}>
       <%!-- Bounded facets get the slider; unbounded ones get the inputs alone,
       since a slider without endpoints would be inventing them. --%>
-      <div :if={@bounds} class={@theme.dial}>
+      <div :if={@bounds} class={@theme.dial} style="touch-action:none">
         <div class={@theme.dial_track} aria-hidden="true">
           <div
             class={@theme.dial_fill}
@@ -179,22 +179,29 @@ defmodule Flicker.FacetEditor.Dial do
         </div>
         <span
           :for={{side, percent, value} <- [{:from, @from_percent, @value_from}, {:to, @to_percent, @value_to}]}
+          id={"#{@id}-dial-thumb-#{side}"}
           role="slider"
           tabindex="0"
           class={@theme.dial_thumb}
-          style={"left:#{percent || 0}%"}
+          style={"left:#{percent || 0}%;touch-action:none"}
           aria-label={@labels[side]}
           aria-valuemin={@bounds[:min]}
           aria-valuemax={@bounds[:max]}
           aria-valuenow={value}
           aria-valuetext={value && Format.value_label(@facet, value)}
           data-flicker-dial-thumb={to_string(side)}
+          data-step={@bounds[:step]}
         >
         </span>
       </div>
       <div class={@theme.dial_value_label}>{@footer}</div>
       <%!-- Blank means open, which is how "over 100" stays expressible. --%>
-      <form phx-change="facet_editor_input" phx-target={@target}>
+      <form
+        id={"#{@id}-dial-form"}
+        phx-change="facet_editor_input"
+        phx-submit="facet_editor_submit"
+        phx-target={@target}
+      >
         <input
           type="text"
           inputmode="decimal"
@@ -213,6 +220,11 @@ defmodule Flicker.FacetEditor.Dial do
           aria-label={@labels.to}
           disabled={@disabled}
         />
+        <div class={@theme.facet_editor_footer}>
+          <button type="submit" disabled={@disabled or !complete?(@value, @facet)}>
+            {@labels.done}
+          </button>
+        </div>
       </form>
     </div>
     """
