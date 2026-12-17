@@ -1,6 +1,8 @@
 if Code.ensure_loaded?(Ash) do
   defmodule Flicker.SearchableTenancyTest do
-    use ExUnit.Case, async: true
+    # `compile/1` captures stderr, which all processes share. Async tests start
+    # while other test files still compile, so their warnings would be captured too.
+    use ExUnit.Case, async: false
 
     import ExUnit.CaptureIO
 
